@@ -48,7 +48,7 @@ jobs:
 
   test:
     name: Test
-    needs: lint
+    needs: lint-format
     runs-on: ubuntu-24.04
     container: python:3.12.14-slim-trixie
     steps:
