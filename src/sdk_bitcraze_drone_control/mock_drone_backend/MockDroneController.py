@@ -1,5 +1,6 @@
 import functools
 import random
+import threading
 import time
 from typing import Any
 
@@ -24,6 +25,8 @@ def records_call(buffer: str):
 
 
 class MockDroneController(DroneController):
+    """Simulated drone. Like the cflib commanders, flight commands block until done."""
+
     def __init__(
         self,
         info: MockDroneInfo,
@@ -44,8 +47,18 @@ class MockDroneController(DroneController):
         self.__disconnect_delay_range = disconnect_delay_range  # s
         self.__is_connected: bool = False
         self.__prepared: bool = False
+        self.__flying: bool = False
+        self.__yaw: float = 0.0
+        self.__tick: float = 0.02  # s between checks while a command waits
+        # Position is advanced from the flight thread and read from others.
+        self.__lock = threading.RLock()
+        self.__stop_requested = threading.Event()  # set by stop() from another thread
 
     def _advance_in_time(self) -> None:
+        with self.__lock:
+            self.__advance()
+
+    def __advance(self) -> None:
         current_t: float = self.__clock()
         dt: float = current_t - self.__last_t
         self.__last_t = current_t
@@ -92,26 +105,53 @@ class MockDroneController(DroneController):
         return self.__prepared
 
     @records_call("commands")
-    def takeoff(self, height: float) -> None: ...
+    def takeoff(self, height: float) -> None:
+        if not self.__prepared:
+            raise RuntimeError(f"{self._info.id}: takeoff refused, preflight check not passed")
+        self.__flying = True
+        p = self.get_position()
+        self.__fly_to(Position(p.x, p.y, height))
 
     @records_call("commands")
     def goto(self, position: Position) -> None:
-        # Bring the position up to date first: otherwise the time spent hovering
-        # at the old target would count as flight time towards the new one.
-        self._advance_in_time()
-        self._target = position
+        if not self.__flying:
+            raise RuntimeError(f"{self._info.id}: cannot move, drone is not flying")
+        self.__fly_to(position)
 
     @records_call("commands")
-    def rotate(self, yaw: float) -> None: ...
+    def rotate(self, yaw: float) -> None:
+        if not self.__flying:
+            raise RuntimeError(f"{self._info.id}: cannot rotate, drone is not flying")
+        self.__yaw = yaw
 
     @records_call("commands")
-    def land(self) -> None: ...
+    def land(self) -> None:
+        p = self.get_position()
+        self.__fly_to(Position(p.x, p.y, 0.0))
+        self.__flying = False
 
     @records_call("commands")
-    def stop(self) -> None: ...
+    def stop(self) -> None:
+        """Interrupts the running command; the drone hovers where it is."""
+        with self.__lock:
+            self.__advance()
+            self._target = self._position
+        self.__stop_requested.set()
 
     def get_position(self) -> Position:
         self._advance_in_time()
         return self._position
+
+    def __fly_to(self, target: Position) -> None:
+        """Sets a new target and blocks until it is reached or stop() is called."""
+        self.__stop_requested.clear()
+        with self.__lock:
+            # Bring the position up to date first: otherwise the time spent hovering
+            # at the old target would count as flight time towards the new one.
+            self.__advance()
+            self._target = target
+        while not self.__stop_requested.wait(self.__tick):
+            if self.get_position() is target:  # __advance snaps exactly onto the target
+                return
 
     def get_readings(self) -> SensorReadings: ...
