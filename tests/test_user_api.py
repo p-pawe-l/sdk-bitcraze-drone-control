@@ -311,8 +311,10 @@ def test_drone_logs_its_flight():
         "done",
         "disconnected",
     ]
-    _, _, data = logger.events[-4]  # "done" after goto
-    assert data == {"command": "goto", "position": Position(1.0, 0.0, 0.5)}
+    goto_done = [
+        data for _, event, data in logger.events if event == "done" and data["command"] == "goto"
+    ]
+    assert goto_done == [{"command": "goto", "position": Position(1.0, 0.0, 0.5)}]
 
 
 def test_refused_takeoff_is_logged():
