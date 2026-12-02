@@ -25,6 +25,7 @@ class MockDroneController(DroneController):
     def __init__(
         self,
         info: MockDroneInfo,
+        speed: float = 0.5,
         connection_delay_range: tuple[float, float] = (0.2, 1.5),
         disconnect_delay_range: tuple[float, float] = (0.5, 2.0),
     ):
@@ -33,7 +34,7 @@ class MockDroneController(DroneController):
         self._target = info.start
         self.commands: list[str] = []  # every command issued, for assertions in tests
 
-        self.__speed: float = 0.5
+        self.__speed: float = speed  # m/s
         self.__clock = time.monotonic
         self.__last_t: float = self.__clock()
 

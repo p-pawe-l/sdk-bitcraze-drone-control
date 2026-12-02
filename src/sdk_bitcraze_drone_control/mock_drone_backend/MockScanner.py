@@ -7,4 +7,5 @@ class MockScanner(Scanner):
     def __init__(self, drones: list[MockDroneInfo]):
         self._drones = drones  # list shared with MockDroneFactory
 
-    def scan(self) -> list[DroneInfo]: ...
+    def scan(self) -> list[DroneInfo]:
+        return list(self._drones)
