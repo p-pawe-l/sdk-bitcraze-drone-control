@@ -154,4 +154,12 @@ class MockDroneController(DroneController):
             if self.get_position() is target:  # __advance snaps exactly onto the target
                 return
 
-    def get_readings(self) -> SensorReadings: ...
+    def get_readings(self) -> SensorReadings:
+        position = self.get_position()
+        return SensorReadings(
+            timestamp=time.time(),
+            position=position,
+            yaw=self.__yaw,
+            battery_v=self._info.battery_v,
+            ranges={"down": position.z},  # height above the floor, like the z-ranger
+        )
