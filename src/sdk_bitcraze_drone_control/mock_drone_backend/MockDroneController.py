@@ -1,3 +1,5 @@
+import time 
+
 from sdk_bitcraze_drone_control.backend.DroneController import DroneController
 from sdk_bitcraze_drone_control.data_model.Position import Position
 from sdk_bitcraze_drone_control.data_model.SensorReadings import SensorReadings
@@ -11,6 +13,34 @@ class MockDroneController(DroneController):
         self._target = info.start
         self.commands: list[str] = []  # every command issued, for assertions in tests
 
+        self.__speed: float = 0.5
+        self.__clock = time.monotonic
+        self.__last_t: float = self.__clock()
+        
+    def _advance_in_time(self) -> None:
+        current_t: float = self.__clock()
+        dt: float = current_t - self.__last_t
+        self.__last_t = current_t
+
+        # dx(t) / dt = v(t) 
+        # dx(t) = v(t) * dt
+        # x(t) = v(t) * t + C
+        # we assume that in t=0, x(t) = self._position
+        # x(t) = v(t) * t + pos 
+        step = self.__speed * dt
+        d = self._position.distance_to(self._target)
+        
+        if d <= step:
+            self._position = self._target
+        else:
+            f = step / d
+            p, t = self._position, self._target
+            self._position = Position(
+                p.x + (t.x - p.x) * f,
+                p.y + (t.y - p.y) * f,
+                p.z + (t.z - p.z) * f
+            ) 
+
     def connect(self, timeout: float) -> None: ...
 
     def disconnect(self) -> None: ...
@@ -21,7 +51,8 @@ class MockDroneController(DroneController):
 
     def takeoff(self, height: float) -> None: ...
 
-    def goto(self, position: Position) -> None: ...
+    def goto(self, position: Position) -> None:
+        self._target = position
 
     def rotate(self, yaw: float) -> None: ...
 
@@ -29,6 +60,8 @@ class MockDroneController(DroneController):
 
     def stop(self) -> None: ...
 
-    def get_position(self) -> Position: ...
+    def get_position(self) -> Position:
+        self._advance_in_time()
+        return self._position
 
     def get_readings(self) -> SensorReadings: ...
