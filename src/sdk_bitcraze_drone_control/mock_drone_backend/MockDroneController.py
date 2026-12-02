@@ -127,8 +127,8 @@ class MockDroneController(DroneController):
     @records_call("commands")
     def land(self) -> None:
         p = self.get_position()
-        self.__fly_to(Position(p.x, p.y, 0.0))
-        self.__flying = False
+        if self.__fly_to(Position(p.x, p.y, 0.0)):
+            self.__flying = False
 
     @records_call("commands")
     def stop(self) -> None:
@@ -152,7 +152,8 @@ class MockDroneController(DroneController):
             self._target = target
         while not self.__stop_requested.wait(self.__tick):
             if self.get_position() is target:  # __advance snaps exactly onto the target
-                return
+                return True
+        return False
 
     def get_readings(self) -> SensorReadings:
         position = self.get_position()
