@@ -78,7 +78,6 @@ class MockDroneController(DroneController):
         time.sleep(delay)
         self.__is_connected = False
 
-    @records_call("commands")
     def is_connected(self) -> bool:
         return self.__is_connected
 
@@ -104,7 +103,6 @@ class MockDroneController(DroneController):
     @records_call("commands")
     def stop(self) -> None: ...
 
-    @records_call("commands")
     def get_position(self) -> Position:
         self._advance_in_time()
         return self._position
