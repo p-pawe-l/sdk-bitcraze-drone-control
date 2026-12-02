@@ -34,3 +34,6 @@ coverage.xml
 .idea/
 *.swp
 .DS_Store
+
+# cflib TOC cache (Crazyflie(rw_cache="./cache"))
+cache/
