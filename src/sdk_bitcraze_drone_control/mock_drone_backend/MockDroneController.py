@@ -22,7 +22,12 @@ def records_call(buffer: str):
 
 
 class MockDroneController(DroneController):
-    def __init__(self, info: MockDroneInfo):
+    def __init__(
+        self,
+        info: MockDroneInfo,
+        connection_delay_range: tuple[float, float] = (0.2, 1.5),
+        disconnect_delay_range: tuple[float, float] = (0.5, 2.0),
+    ):
         self._info = info
         self._position = info.start
         self._target = info.start
@@ -32,8 +37,8 @@ class MockDroneController(DroneController):
         self.__clock = time.monotonic
         self.__last_t: float = self.__clock()
 
-        self.__connection_delay_range: tuple[float, float] = (0.2, 1.5)  # s
-        self.__disconnet_delay_range: tuple[float, float] = (0.5, 2.0)  # s
+        self.__connection_delay_range = connection_delay_range  # s
+        self.__disconnect_delay_range = disconnect_delay_range  # s
         self.__is_connected: bool = False
 
     def _advance_in_time(self) -> None:
@@ -60,14 +65,16 @@ class MockDroneController(DroneController):
     @records_call("commands")
     def connect(self, timeout: float) -> None:
         delay: float = random.uniform(*self.__connection_delay_range)
-        time.sleep(timeout)
+        # A drone that answers after `delay` is connected then; one that is slower
+        # than the timeout makes us wait for the whole timeout and fail.
+        time.sleep(min(delay, max(timeout, 0.0)))
         if delay > timeout:
-            raise TimeoutError(f"{self._info.id}: no link after {timeout}")
+            raise TimeoutError(f"{self._info.id}: no link after {timeout} s")
         self.__is_connected = True
 
     @records_call("commands")
     def disconnect(self) -> None:
-        delay: float = random.uniform(*self.__disconnet_delay_range)
+        delay: float = random.uniform(*self.__disconnect_delay_range)
         time.sleep(delay)
         self.__is_connected = False
 
