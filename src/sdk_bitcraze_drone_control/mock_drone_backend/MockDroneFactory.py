@@ -9,8 +9,17 @@ from sdk_bitcraze_drone_control.mock_drone_backend.MockScanner import MockScanne
 
 
 class MockDroneFactory(DroneFactory):
-    def __init__(self):
+    def __init__(
+        self,
+        speed: float = 0.5,
+        connection_delay_range: tuple[float, float] = (0.2, 1.5),
+        disconnect_delay_range: tuple[float, float] = (0.5, 2.0),
+    ):
         self._drones: list[MockDroneInfo] = []
+        # Applied to every simulated drone; tests make them fast and instant to connect.
+        self._speed = speed  # m/s
+        self._connection_delay_range = connection_delay_range  # s
+        self._disconnect_delay_range = disconnect_delay_range  # s
 
     def create_scanner(self) -> Scanner:
         return MockScanner(self._drones)
@@ -18,6 +27,14 @@ class MockDroneFactory(DroneFactory):
     def create_controller(self, info: DroneInfo) -> DroneController:
         if not isinstance(info, MockDroneInfo):
             raise TypeError("MockDroneFactory requires MockDroneInfo")
-        return MockDroneController(info)
+        return MockDroneController(
+            info, self._speed, self._connection_delay_range, self._disconnect_delay_range
+        )
 
-    def add_drone(self, id: str, start: Position) -> MockDroneInfo: ...
+    def add_drone(self, id: str, start: Position, battery_v: float = 4.1) -> MockDroneInfo:
+        """Places a simulated drone at `start`; it shows up in the next scan."""
+        if any(drone.id == id for drone in self._drones):
+            raise ValueError(f"Drone {id!r} already exists")
+        info = MockDroneInfo(id, start, battery_v)
+        self._drones.append(info)
+        return info
