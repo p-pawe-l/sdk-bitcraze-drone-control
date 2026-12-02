@@ -21,7 +21,7 @@ jobs:
   build:
     name: Build
     runs-on: ubuntu-24.04
-    container: ghcr.io/astral-sh/uv:0.12.17-python3.12-trixie-slim
+    container: ghcr.io/astral-sh/uv:0.13.7-python3.14-trixie-slim
     steps:
       - uses: actions/checkout@v5.0.0
       - name: Install dependencies from lockfile
@@ -33,7 +33,7 @@ jobs:
     name: Lint, format and type check
     needs: build
     runs-on: ubuntu-24.04
-    container: ghcr.io/astral-sh/uv:0.12.17-python3.12-trixie-slim
+    container: ghcr.io/astral-sh/uv:0.13.7-python3.14-trixie-slim
     steps:
       - uses: actions/checkout@v5.0.0
       - name: Install dependencies from lockfile
@@ -50,11 +50,11 @@ jobs:
     name: Test
     needs: lint-format
     runs-on: ubuntu-24.04
-    container: python:3.12.14-slim-trixie
+    container: python:3.14-slim-trixie
     steps:
       - uses: actions/checkout@v5.0.0
       - name: Install uv
-        run: pip install --no-cache-dir uv==0.12.17
+        run: pip install --no-cache-dir uv==0.13.7
       - name: Install dependencies from lockfile
         run: uv sync --locked
       - name: Run tests
