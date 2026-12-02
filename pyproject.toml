@@ -7,7 +7,9 @@ authors = [
     { name = "riko111", email = "adrianoskar007@gmail.com" }
 ]
 requires-python = ">=3.14"
-dependencies = []
+dependencies = [
+    "cflib>=0.1.34",
+]
 
 [project.scripts]
 sdk-bitcraze-drone-control = "sdk_bitcraze_drone_control:main"

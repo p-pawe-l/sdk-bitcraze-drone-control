@@ -7,7 +7,7 @@ from sdk_bitcraze_drone_control.data_model.SensorReadings import SensorReadings
 
 @dataclass
 class DroneState:
-    id: DroneInfo
+    info: DroneInfo
     connected: bool
     flight: FlightState
     readings: SensorReadings

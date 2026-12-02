@@ -1,7 +1,13 @@
+from abc import ABC, abstractmethod
 from dataclasses import dataclass
 
 
 @dataclass
-class DroneInfo:
-    id: str
-    name: str
+class DroneInfo(ABC):
+    @property
+    @abstractmethod
+    def id(self) -> str: ...
+
+    @property
+    @abstractmethod
+    def name(self) -> str: ...
