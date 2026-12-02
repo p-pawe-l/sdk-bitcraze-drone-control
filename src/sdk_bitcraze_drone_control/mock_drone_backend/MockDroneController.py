@@ -142,7 +142,7 @@ class MockDroneController(DroneController):
         self._advance_in_time()
         return self._position
 
-    def __fly_to(self, target: Position) -> None:
+    def __fly_to(self, target: Position) -> bool:
         """Sets a new target and blocks until it is reached or stop() is called."""
         self.__stop_requested.clear()
         with self.__lock:
