@@ -8,6 +8,8 @@ from sdk_bitcraze_drone_control.data_model.Position import Position
 from sdk_bitcraze_drone_control.data_model.SensorReadings import SensorReadings
 from sdk_bitcraze_drone_control.mock_drone_backend.MockDroneInfo import MockDroneInfo
 
+MIN_BATTERY_V = 3.5  # a real Crazyflie should not take off below roughly this voltage
+
 
 def records_call(buffer: str):
     def decorator(func):
@@ -41,6 +43,7 @@ class MockDroneController(DroneController):
         self.__connection_delay_range = connection_delay_range  # s
         self.__disconnect_delay_range = disconnect_delay_range  # s
         self.__is_connected: bool = False
+        self.__prepared: bool = False
 
     def _advance_in_time(self) -> None:
         current_t: float = self.__clock()
@@ -78,12 +81,15 @@ class MockDroneController(DroneController):
         delay: float = random.uniform(*self.__disconnect_delay_range)
         time.sleep(delay)
         self.__is_connected = False
+        self.__prepared = False
 
     def is_connected(self) -> bool:
         return self.__is_connected
 
     @records_call("commands")
-    def prepare(self) -> bool: ...
+    def prepare(self) -> bool:
+        self.__prepared = self.__is_connected and self._info.battery_v >= MIN_BATTERY_V
+        return self.__prepared
 
     @records_call("commands")
     def takeoff(self, height: float) -> None: ...
