@@ -12,5 +12,11 @@ class MultiLogger(FlightLogger):
             logger.log(drone, event, data)
 
     def close(self) -> None:
+        errors: list[Exception] = []
         for logger in self._loggers:
-            logger.close()
+            try:
+                logger.close()
+            except Exception as error:
+                errors.append(error)
+        if errors:
+            raise errors[0]
