@@ -364,13 +364,20 @@ def test_swarm_takeoff_is_all_or_nothing():
     assert "takeoff" not in ready.calls
 
 
-def test_swarm_rejects_unknown_drones():
-    swarm = make_swarm(FakeController(), FakeController())
+def test_swarm_rejects_unknown_drones_without_moving_any():
+    first, second = FakeController(), FakeController()
+    swarm = make_swarm(first, second)
     swarm.prepare()
     swarm.takeoff(0.5)
+    swarm.wait()
 
     with pytest.raises(KeyError):
-        swarm.goto({"d9": Position(0.0, 0.0, 0.5)})
+        swarm.goto({"d1": Position(1.0, 0.0, 0.5), "d9": Position(0.0, 0.0, 0.5)})
+    swarm.wait()
+
+    for controller in (first, second):
+        assert "goto" not in controller.calls
+        assert controller.position == Position(0.0, 0.0, 0.5)
 
 
 def test_swarm_reports_every_drone_separately():
