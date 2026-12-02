@@ -1,0 +1,21 @@
+# Python
+__pycache__/
+*.py[cod]
+dist/
+build/
+*.egg-info/
+
+# Virtual environment and tool caches
+.venv/
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+
+# Flight logs written by demos and local runs
+*.log
+*.jsonl
+
+# OS / editors
+.DS_Store
+.idea/
+.vscode/
