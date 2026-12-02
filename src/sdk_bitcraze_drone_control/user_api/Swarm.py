@@ -44,7 +44,9 @@ class Swarm:
         for drone in self._selected(targets):
             drone.rotate(targets[drone.id])
 
-    def follow(self, paths: dict[str, list[Position]]) -> None: ...
+    def follow(self, paths: dict[str, list[Position]]) -> None:
+        for drone in self._selected(paths):
+            drone.follow(paths[drone.id])
 
     def wait(self) -> None:
         """Waits for every drone, then raises the first error, if any."""

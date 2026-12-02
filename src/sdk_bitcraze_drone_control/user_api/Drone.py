@@ -24,7 +24,8 @@ class Drone:
         self.info = info
         self._ctrl = controller
         self._logger = logger
-        self._path: list[Position] = []
+        self._path: list[Position] = []  # waypoints still to visit in follow()
+        self._path_lock = threading.Lock()  # the path is read by the flight thread
         self._flight = FlightState.IDLE
         self._worker: threading.Thread | None = None
         self._error: Exception | None = None
@@ -58,9 +59,22 @@ class Drone:
         self._log("rotate", yaw=yaw)
         self._run("rotate", self._ctrl.rotate, yaw)
 
-    def follow(self, path: list[Position]) -> None: ...
+    def follow(self, path: list[Position]) -> None:
+        """Flies through the waypoints in order."""
+        self._require_flying("follow")
+        with self._path_lock:
+            self._path = list(path)
+        self._log("follow", waypoints=len(path))
+        self._run("follow", self._follow_path)
 
-    def update_path(self, path: list[Position]) -> None: ...
+    def update_path(self, path: list[Position]) -> None:
+        """Replaces the remaining waypoints while the drone is flying.
+
+        The drone finishes the leg it is on, then continues with the new path.
+        """
+        with self._path_lock:
+            self._path = list(path)
+        self._log("update_path", waypoints=len(path))
 
     def is_moving(self) -> bool:
         return self._worker is not None and self._worker.is_alive()
@@ -81,6 +95,8 @@ class Drone:
     def stop(self) -> None:
         """Interrupts the current command at once; the drone hovers in place."""
         self._log("stop")
+        with self._path_lock:
+            self._path.clear()  # otherwise follow() would carry on with the next waypoint
         self._ctrl.stop()
         if self._worker is not None:
             self._worker.join()
@@ -107,6 +123,14 @@ class Drone:
             finally:
                 self._ctrl.disconnect()
                 self._log("disconnected")
+
+    def _follow_path(self) -> None:
+        while (waypoint := self._next_waypoint()) is not None:
+            self._ctrl.goto(waypoint)
+
+    def _next_waypoint(self) -> Position | None:
+        with self._path_lock:
+            return self._path.pop(0) if self._path else None
 
     def _land(self) -> None:
         self._ctrl.land()
