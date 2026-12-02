@@ -90,6 +90,9 @@ class MockDroneController(DroneController):
 
     @records_call("commands")
     def goto(self, position: Position) -> None:
+        # Bring the position up to date first: otherwise the time spent hovering
+        # at the old target would count as flight time towards the new one.
+        self._advance_in_time()
         self._target = position
 
     @records_call("commands")
