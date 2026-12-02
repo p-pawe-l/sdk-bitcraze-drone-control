@@ -277,6 +277,21 @@ def test_update_path_replaces_remaining_waypoints():
     assert controller.position == Position(0.0, 1.0, 0.5)
 
 
+def test_update_path_is_refused_unless_following_a_path():
+    controller = FakeController()
+    drone = make_drone(controller)
+    drone.prepare()
+
+    with pytest.raises(RuntimeError):
+        drone.update_path([Position(1.0, 0.0, 0.5)])  # not flying yet
+
+    drone.takeoff(0.5)
+    drone.wait()
+    with pytest.raises(RuntimeError):
+        drone.update_path([Position(1.0, 0.0, 0.5)])  # flying, but not following a path
+    assert "goto" not in controller.calls
+
+
 def test_drone_logs_its_flight():
     logger = ListLogger()
     drone = flying_drone(FakeController(), logger)

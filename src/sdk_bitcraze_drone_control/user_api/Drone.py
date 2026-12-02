@@ -28,6 +28,7 @@ class Drone:
         self._path_lock = threading.Lock()  # the path is read by the flight thread
         self._flight = FlightState.IDLE
         self._worker: threading.Thread | None = None
+        self._command: str | None = None  # name of the command the worker runs
         self._error: Exception | None = None
         self._log("connected", name=info.name)
 
@@ -68,10 +69,14 @@ class Drone:
         self._run("follow", self._follow_path)
 
     def update_path(self, path: list[Position]) -> None:
-        """Replaces the remaining waypoints while the drone is flying.
+        """Replaces the remaining waypoints while the drone follows a path.
 
         The drone finishes the leg it is on, then continues with the new path.
+        Refused unless follow() is running, since nothing would fly the new path.
         """
+        if self._flight is not FlightState.FLYING or not self._is_following():
+            self._log("refused", command="update_path", flight=self._flight.name)
+            raise RuntimeError(f"{self.id}: cannot update path, drone is not following one")
         with self._path_lock:
             self._path = list(path)
         self._log("update_path", waypoints=len(path))
@@ -124,6 +129,9 @@ class Drone:
                 self._ctrl.disconnect()
                 self._log("disconnected")
 
+    def _is_following(self) -> bool:
+        return self.is_moving() and self._command == "follow"
+
     def _follow_path(self) -> None:
         while (waypoint := self._next_waypoint()) is not None:
             self._ctrl.goto(waypoint)
@@ -155,6 +163,7 @@ class Drone:
             else:
                 self._log("done", command=command, position=self._ctrl.get_position())
 
+        self._command = command
         self._worker = threading.Thread(target=target, name=f"{self.id}-{command}", daemon=True)
         self._worker.start()
 
