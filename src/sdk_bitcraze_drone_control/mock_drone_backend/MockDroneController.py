@@ -19,6 +19,7 @@ class MockDroneController(DroneController):
         self.__last_t: float = self.__clock()
         
         self.__connection_delay_range: tuple[float, float] = (0.2, 1.5) # s
+        self.__disconnet_delay_range: tuple[float, float] = (0.5, 2.0) # s
         self.__is_connected: bool = False 
         
     def _advance_in_time(self) -> None:
@@ -53,9 +54,14 @@ class MockDroneController(DroneController):
         self.__is_connected = True
         self.commands.append("command")        
     
-    def disconnect(self) -> None: ...
+    def disconnect(self) -> None:
+        delay: float = random.uniform(*self.__disconnet_delay_range)
+        time.sleep(delay)
+        self.__is_connected = False  
+        self.commands.append("disconnect")
 
-    def is_connected(self) -> bool: ...
+    def is_connected(self) -> bool:
+        return self.__is_connected
 
     def prepare(self) -> bool: ...
 
@@ -72,6 +78,7 @@ class MockDroneController(DroneController):
 
     def get_position(self) -> Position:
         self._advance_in_time()
+        self.commands.append("get_position")
         return self._position
 
     def get_readings(self) -> SensorReadings: ...
