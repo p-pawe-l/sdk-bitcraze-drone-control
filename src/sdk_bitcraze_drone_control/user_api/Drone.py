@@ -40,4 +40,5 @@ class Drone:
 
     def on_reading(self, callback: Callable[[SensorReadings], None]) -> None: ...
 
-    def disconnect(self) -> None: ...
+    def disconnect(self) -> None:
+        self._ctrl.disconnect()
