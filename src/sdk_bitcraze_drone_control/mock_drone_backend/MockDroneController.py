@@ -1,4 +1,5 @@
 import time 
+import random
 
 from sdk_bitcraze_drone_control.backend.DroneController import DroneController
 from sdk_bitcraze_drone_control.data_model.Position import Position
@@ -16,6 +17,9 @@ class MockDroneController(DroneController):
         self.__speed: float = 0.5
         self.__clock = time.monotonic
         self.__last_t: float = self.__clock()
+        
+        self.__connection_delay_range: tuple[float, float] = (0.2, 1.5) # s
+        self.__is_connected: bool = False 
         
     def _advance_in_time(self) -> None:
         current_t: float = self.__clock()
@@ -41,8 +45,14 @@ class MockDroneController(DroneController):
                 p.z + (t.z - p.z) * f
             ) 
 
-    def connect(self, timeout: float) -> None: ...
-
+    def connect(self, timeout: float) -> None:
+        delay: float = random.uniform(*self.__connection_delay_range)
+        time.sleep(timeout)
+        if delay > timeout:
+            raise TimeoutError(f'{self._info.id}: no link after {timeout}')
+        self.__is_connected = True
+        self.commands.append("command")        
+    
     def disconnect(self) -> None: ...
 
     def is_connected(self) -> bool: ...
