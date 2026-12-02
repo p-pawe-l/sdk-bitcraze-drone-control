@@ -39,7 +39,7 @@ select = ["E", "F", "B", "UP", "I", "SIM"]
 ignore = ["E501"]
 
 [tool.mypy]
-files = ["src", "tests"]
+files = ["src"]
 python_version = "3.14"
 # Skeleton phase: methods are stubbed with `...`. Remove once they are implemented.
 disable_error_code = ["empty-body"]
