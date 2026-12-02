@@ -28,6 +28,7 @@ class Drone:
         self._flight = FlightState.IDLE
         self._worker: threading.Thread | None = None
         self._error: Exception | None = None
+        self._log("connected", name=info.name)
 
     def prepare(self) -> bool:
         """Runs the preflight check; takeoff is refused until it passes."""
@@ -35,21 +36,26 @@ class Drone:
         ready = self._ctrl.prepare()
         if ready:
             self._flight = FlightState.READY
+        self._log("prepare", ready=ready)
         return ready
 
     def takeoff(self, height: float = 0.5) -> None:
         self.wait()
         if self._flight not in (FlightState.READY, FlightState.LANDED):
+            self._log("refused", command="takeoff", flight=self._flight.name)
             raise RuntimeError(f"{self.id}: takeoff refused, run prepare() first")
+        self._log("takeoff", height=height)
         self._flight = FlightState.FLYING
         self._run("takeoff", self._ctrl.takeoff, height)
 
     def goto(self, waypoint: Position) -> None:
         self._require_flying("goto")
+        self._log("goto", target=waypoint)
         self._run("goto", self._ctrl.goto, waypoint)
 
     def rotate(self, yaw: float) -> None:
         self._require_flying("rotate")
+        self._log("rotate", yaw=yaw)
         self._run("rotate", self._ctrl.rotate, yaw)
 
     def follow(self, path: list[Position]) -> None: ...
@@ -69,10 +75,12 @@ class Drone:
 
     def land(self) -> None:
         self.wait()
+        self._log("land")
         self._run("land", self._land)
 
     def stop(self) -> None:
         """Interrupts the current command at once; the drone hovers in place."""
+        self._log("stop")
         self._ctrl.stop()
         if self._worker is not None:
             self._worker.join()
@@ -98,6 +106,7 @@ class Drone:
                     self.wait()
             finally:
                 self._ctrl.disconnect()
+                self._log("disconnected")
 
     def _land(self) -> None:
         self._ctrl.land()
@@ -106,6 +115,7 @@ class Drone:
     def _require_flying(self, command: str) -> None:
         self.wait()
         if self._flight is not FlightState.FLYING:
+            self._log("refused", command=command, flight=self._flight.name)
             raise RuntimeError(f"{self.id}: cannot {command}, drone is not flying")
 
     def _run(self, command: str, action: Callable[..., None], *args: object) -> None:
@@ -117,6 +127,13 @@ class Drone:
             except Exception as error:
                 self._error = error
                 self._flight = FlightState.ERROR
+                self._log("error", command=command, message=str(error))
+            else:
+                self._log("done", command=command, position=self._ctrl.get_position())
 
         self._worker = threading.Thread(target=target, name=f"{self.id}-{command}", daemon=True)
         self._worker.start()
+
+    def _log(self, event: str, **data: object) -> None:
+        if self._logger is not None:
+            self._logger.log(self.id, event, data)
