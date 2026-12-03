@@ -24,7 +24,18 @@ MAX_TILT = 20.0  # deg, more than this cuts the motors
 MAX_HEIGHT = 0.6  # m, more than this cuts the motors
 MAX_DATA_AGE = 0.5  # s, older sensor data cuts the motors
 MIN_BATTERY = 3.7  # V, before takeoff
-LANDED_HEIGHT = 0.05  # m, height at which landing stops the motors
+LANDED_RANGE = 50  # mm, Z-ranger reading at which landing stops the motors
+LANDED_HEIGHT = 0.12  # m, stateEstimate.z must agree, in case the Z-ranger glitches
+LANDING_HEIGHT = 0.02  # m, the lowest height asked for
+LANDING_TIMEOUT = 4.0  # s, then the motors stop anyway
+MIN_FLIGHT_BATTERY = 3.2  # V, less than this in the air lands
+MONITOR_VARIABLES = {
+    "stabilizer.roll": "float",
+    "stabilizer.pitch": "float",
+    "stateEstimate.z": "float",
+    "pm.vbat": "float",
+    "range.zrange": "uint16_t",  # mm
+}
 
 
 class Monitor:
@@ -47,18 +58,50 @@ class Monitor:
         if self.values["stateEstimate.z"] > MAX_HEIGHT:
             raise RuntimeError(f"too high: {self.values['stateEstimate.z']:.2f} m")
 
+    def landed(self) -> bool:
+        return (
+            self.values["range.zrange"] <= LANDED_RANGE
+            and self.values["stateEstimate.z"] <= LANDED_HEIGHT
+        )
 
-def fly(cf: Crazyflie, check: Callable[[], None], hover: float, roll: float, pitch: float) -> None:
-    """Flies the whole profile. The motors are always cut at the end, whatever happens."""
-    total = 2 * RAMP_TIME + hover
+
+def fly(
+    cf: Crazyflie,
+    monitor: Monitor,
+    hover: float,
+    roll: float,
+    pitch: float,
+    correct: Callable[[], tuple[float, float]] | None = None,
+    too_far: Callable[[], bool] = lambda: False,
+    on_command: Callable[[str, float, float], None] = lambda phase, roll, pitch: None,
+) -> None:
+    """Flies the whole profile. The motors are always cut at the end, whatever happens.
+
+    `correct` returns degrees of roll and pitch added to the trim after takeoff.
+    """
+
+    def send(phase: str, height: float) -> None:
+        monitor.check()
+        r, p = roll, pitch
+        if correct is not None and phase != "takeoff":
+            extra_roll, extra_pitch = correct()
+            r, p = r + extra_roll, p + extra_pitch
+        on_command(phase, r, p)
+        cf.commander.send_zdistance_setpoint(r, p, 0.0, height)
+        time.sleep(PERIOD)
+
     try:
         start = time.monotonic()
-        while (elapsed := time.monotonic() - start) < total:
-            check()
-            ramp = min(elapsed, total - elapsed) / RAMP_TIME
-            height = max(HEIGHT * min(1.0, ramp), LANDED_HEIGHT)
-            cf.commander.send_zdistance_setpoint(roll, pitch, 0.0, height)
-            time.sleep(PERIOD)
+        while (elapsed := time.monotonic() - start) < RAMP_TIME:
+            send("takeoff", max(HEIGHT * elapsed / RAMP_TIME, 0.05))
+        while time.monotonic() - start < RAMP_TIME + hover:
+            if monitor.values["pm.vbat"] < MIN_FLIGHT_BATTERY or too_far():
+                print("Landing early: battery or distance")
+                break
+            send("hover", HEIGHT)
+        landing = time.monotonic()
+        while (elapsed := time.monotonic() - landing) < LANDING_TIMEOUT and not monitor.landed():
+            send("landing", max(HEIGHT * (1 - elapsed / RAMP_TIME), LANDING_HEIGHT))
     finally:
         cf.commander.send_stop_setpoint()
         cf.commander.send_notify_setpoint_stop()
@@ -86,13 +129,13 @@ def main() -> None:
 
         monitor = Monitor()
         config = LogConfig(name="hover", period_in_ms=50)
-        for name in ("stabilizer.roll", "stabilizer.pitch", "stateEstimate.z", "pm.vbat"):
-            config.add_variable(name, "float")
+        for name, kind in MONITOR_VARIABLES.items():
+            config.add_variable(name, kind)
         cf.log.add_config(config)
         config.data_received_cb.add_callback(monitor.on_data)
         config.start()
         try:
-            time.sleep(1.0)
+            time.sleep(3.0)
             monitor.check()
             battery = monitor.values["pm.vbat"]
             if battery < MIN_BATTERY:
@@ -101,8 +144,8 @@ def main() -> None:
             monitor.check()
             cf.supervisor.send_arming_request(True)
             try:
-                time.sleep(1.0)
-                fly(cf, monitor.check, args.hover, args.roll, args.pitch)
+                time.sleep(3.0)
+                fly(cf, monitor, args.hover, args.roll, args.pitch)
             finally:
                 cf.supervisor.send_arming_request(False)
             print("Landed")
