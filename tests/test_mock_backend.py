@@ -13,7 +13,6 @@ NO_DELAY = (0.0, 0.0)
 
 @pytest.fixture
 def factory() -> MockDroneFactory:
-    # Fast and instant to connect, to keep the tests quick.
     return MockDroneFactory(
         speed=20.0, connection_delay_range=NO_DELAY, disconnect_delay_range=NO_DELAY
     )
@@ -34,6 +33,25 @@ def ready_drone(factory: MockDroneFactory, battery_v: float = 4.1) -> MockDroneC
     assert isinstance(controller, MockDroneController)
     controller.connect(timeout=1.0)
     return controller
+
+
+def flying_drone(speed: float) -> MockDroneController:
+    controller = make_controller(speed)
+    controller.connect(timeout=1.0)
+    controller.prepare()
+    controller.takeoff(0.1)
+    return controller
+
+
+def wait_for(condition, timeout: float = 2.0) -> None:
+    deadline = time.monotonic() + timeout
+    while not condition():
+        assert time.monotonic() < deadline, "timed out"
+        time.sleep(0.005)
+
+
+def wait_until_idle(controller: MockDroneController) -> None:
+    wait_for(lambda: controller.pending_moves() == 0)
 
 
 def test_scanner_returns_added_drones(factory):
@@ -69,7 +87,7 @@ def test_connect_waits_for_the_drone_to_answer():
     started = time.monotonic()
     controller.connect(timeout=5.0)
 
-    assert 0.09 <= time.monotonic() - started < 1.0  # the delay, not the whole timeout
+    assert 0.09 <= time.monotonic() - started < 1.0
     assert controller.commands == ["connect"]
 
 
@@ -84,7 +102,7 @@ def test_connect_times_out_when_the_drone_is_too_slow():
 def test_preflight_check_needs_connection_and_battery(factory):
     info = factory.add_drone("d1", Position(0.0, 0.0, 0.0))
     controller = factory.create_controller(info)
-    assert not controller.prepare()  # not connected yet
+    assert not controller.prepare()
 
     controller.connect(timeout=1.0)
     assert controller.prepare()
@@ -109,11 +127,81 @@ def test_takeoff_move_and_land(factory):
     assert coords(controller.get_position()) == (0.0, 0.0, 0.5)
 
     controller.goto(Position(1.0, 1.0, 0.5))
+    wait_until_idle(controller)
     assert coords(controller.get_position()) == (1.0, 1.0, 0.5)
 
     controller.land()
     assert coords(controller.get_position()) == (1.0, 1.0, 0.0)
     assert controller.commands == ["connect", "prepare", "takeoff", "goto", "land"]
+
+
+def test_goto_returns_before_the_move_is_done():
+    controller = flying_drone(speed=1.0)
+
+    controller.goto(Position(10.0, 0.0, 0.1))
+
+    assert controller.get_position().x < 1.0
+    assert controller.pending_moves() == 1
+    controller.stop()
+
+
+def test_queued_gotos_are_flown_in_order():
+    controller = flying_drone(speed=10.0)
+    path: list[Position] = []
+
+    controller.goto(Position(1.0, 0.0, 0.1))
+    controller.goto(Position(1.0, 1.0, 0.1))
+    controller.goto(Position(0.0, 1.0, 0.1))
+    while controller.pending_moves():
+        path.append(controller.get_position())
+        time.sleep(0.002)
+
+    assert all(p.y == 0.0 or p.x == 1.0 or p.y == 1.0 for p in path)
+    assert any(0.0 < p.y < 1.0 for p in path)
+    assert coords(controller.get_position()) == (0.0, 1.0, 0.1)
+
+
+def test_goto_is_refused_when_the_queue_is_full():
+    info = MockDroneInfo("d1", Position(0.0, 0.0, 0.0))
+    controller = MockDroneController(info, 20.0, NO_DELAY, NO_DELAY, max_queue_size=2)
+    controller.connect(timeout=1.0)
+    controller.prepare()
+    controller.takeoff(0.1)
+    controller.goto(Position(100.0, 0.0, 0.1))
+    wait_for(lambda: controller.get_position().x > 0.0)
+
+    controller.goto(Position(0.0, 0.0, 0.1))
+    controller.goto(Position(1.0, 0.0, 0.1))
+    with pytest.raises(RuntimeError, match="queued"):
+        controller.goto(Position(2.0, 0.0, 0.1))
+    controller.stop()
+
+
+def test_stop_drops_the_queued_moves():
+    controller = flying_drone(speed=1.0)
+    controller.goto(Position(10.0, 0.0, 0.1))
+    controller.goto(Position(10.0, 10.0, 0.1))
+    time.sleep(0.05)
+
+    controller.stop()
+    wait_until_idle(controller)
+    stopped_at = controller.get_position()
+    time.sleep(0.1)
+
+    assert controller.get_position() == stopped_at
+    assert stopped_at.y == 0.0
+
+
+def test_land_waits_for_the_queued_moves():
+    controller = flying_drone(speed=20.0)
+
+    controller.goto(Position(1.0, 0.0, 0.1))
+    controller.goto(Position(1.0, 1.0, 0.1))
+    controller.land()
+
+    assert coords(controller.get_position()) == (1.0, 1.0, 0.0)
+    with pytest.raises(RuntimeError):
+        controller.goto(Position(0.0, 0.0, 0.1))
 
 
 def test_goto_needs_a_flying_drone(factory):
@@ -129,7 +217,7 @@ def test_movement_takes_time():
     controller.prepare()
 
     started = time.monotonic()
-    controller.takeoff(0.5)  # 0.5 m at 5 m/s
+    controller.takeoff(0.5)
 
     assert time.monotonic() - started >= 0.09
 
@@ -149,7 +237,7 @@ def test_stop_interrupts_movement_from_another_thread():
     stopped_at = controller.get_position().z
     assert 0.0 < stopped_at < 10.0
     time.sleep(0.1)
-    assert controller.get_position().z == stopped_at  # hovers, does not drift on
+    assert controller.get_position().z == stopped_at
 
 
 def test_hovering_does_not_count_as_flight_time():
@@ -157,7 +245,7 @@ def test_hovering_does_not_count_as_flight_time():
     controller.connect(timeout=1.0)
     controller.prepare()
     controller.takeoff(0.1)
-    time.sleep(0.3)  # hover at the target
+    time.sleep(0.3)
     flight = threading.Thread(target=controller.goto, args=(Position(10.0, 0.0, 0.1),))
 
     flight.start()
@@ -166,7 +254,7 @@ def test_hovering_does_not_count_as_flight_time():
     controller.stop()
     flight.join(timeout=1.0)
 
-    assert x < 0.2  # about 0.05 m after 0.05 s, not 0.3 m more from the hover time
+    assert x < 0.2
 
 
 def test_readings_follow_the_simulated_flight(factory):
