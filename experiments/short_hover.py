@@ -41,7 +41,8 @@ MONITOR_VARIABLES = {
 class Monitor:
     """Latest sensor data; check() raises when the flight must be aborted."""
 
-    def __init__(self) -> None:
+    def __init__(self, max_height: float = MAX_HEIGHT) -> None:
+        self._max_height = max_height
         self.values: dict[str, float] = {}
         self.received = 0.0
 
@@ -55,7 +56,7 @@ class Monitor:
         tilt = max(abs(self.values["stabilizer.roll"]), abs(self.values["stabilizer.pitch"]))
         if tilt > MAX_TILT:
             raise RuntimeError(f"tilted {tilt:.0f} deg")
-        if self.values["stateEstimate.z"] > MAX_HEIGHT:
+        if self.values["stateEstimate.z"] > self._max_height:
             raise RuntimeError(f"too high: {self.values['stateEstimate.z']:.2f} m")
 
     def landed(self) -> bool:
@@ -74,11 +75,14 @@ def fly(
     correct: Callable[[], tuple[float, float]] | None = None,
     too_far: Callable[[], bool] = lambda: False,
     on_command: Callable[[str, float, float], None] = lambda phase, roll, pitch: None,
+    target: float = HEIGHT,
 ) -> None:
     """Flies the whole profile. The motors are always cut at the end, whatever happens.
 
     `correct` returns degrees of roll and pitch added to the trim after takeoff.
     """
+
+    ramp = RAMP_TIME * target / HEIGHT  # the same climb speed at every height
 
     def send(phase: str, height: float) -> None:
         monitor.check()
@@ -92,16 +96,16 @@ def fly(
 
     try:
         start = time.monotonic()
-        while (elapsed := time.monotonic() - start) < RAMP_TIME:
-            send("takeoff", max(HEIGHT * elapsed / RAMP_TIME, 0.05))
-        while time.monotonic() - start < RAMP_TIME + hover:
+        while (elapsed := time.monotonic() - start) < ramp:
+            send("takeoff", max(target * elapsed / ramp, 0.05))
+        while time.monotonic() - start < ramp + hover:
             if monitor.values["pm.vbat"] < MIN_FLIGHT_BATTERY or too_far():
-                print("Landing early: battery or distance")
+                print("Landing early")
                 break
-            send("hover", HEIGHT)
+            send("hover", target)
         landing = time.monotonic()
         while (elapsed := time.monotonic() - landing) < LANDING_TIMEOUT and not monitor.landed():
-            send("landing", max(HEIGHT * (1 - elapsed / RAMP_TIME), LANDING_HEIGHT))
+            send("landing", max(target * (1 - elapsed / ramp), LANDING_HEIGHT))
     finally:
         cf.commander.send_stop_setpoint()
         cf.commander.send_notify_setpoint_stop()

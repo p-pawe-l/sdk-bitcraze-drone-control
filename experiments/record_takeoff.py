@@ -38,6 +38,8 @@ MAX_CORRECTION = 2.0  # deg, the most --balance may add to the trim
 POSITION_GAIN = 4.0  # deg per m
 VELOCITY_GAIN = 6.0  # deg per m/s
 MAX_DISTANCE = 1.0  # m, from the IMU; further than this lands
+FLIGHT_HEIGHT = 0.5  # m
+CUT_HEIGHT = 0.8  # m, more than this cuts the motors
 # Trim of the drone with protocol 12; another drone needs its own.
 DEFAULT_ROLL = -0.5  # deg, - pushes left
 DEFAULT_PITCH = 0.4  # deg, + pushes back; against the steady drift forward
@@ -229,7 +231,7 @@ def main() -> None:
 
     name = datetime.now().strftime("%Y-%m-%d_%H-%M-%S") + ".csv"
     result = "landed"
-    monitor = Monitor()
+    monitor = Monitor(CUT_HEIGHT)
     imu = ImuPosition()
     drag = DragRegulator()
     recorder = Recorder(imu, monitor, drag)
@@ -284,6 +286,7 @@ def main() -> None:
                         ),
                         too_far=lambda: args.balance and math.hypot(*imu.xy()) > MAX_DISTANCE,
                         on_command=recorder.on_command,
+                        target=FLIGHT_HEIGHT,
                     )
                 finally:
                     recorder.stop()
