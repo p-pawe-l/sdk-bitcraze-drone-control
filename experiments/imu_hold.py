@@ -69,6 +69,7 @@ import math
 import threading
 import time
 from collections import deque
+from collections.abc import Callable
 
 import cflib.crtp
 from cflib.crazyflie import Crazyflie
@@ -155,20 +156,26 @@ def thrust_vector(
     axes: tuple[Axis, Axis],
     trim: tuple[float, float],
     gains: tuple[float, float, float],
+    point: tuple[tuple[float, float, float], ...] = ((0.0, 0.0, 0.0), (0.0, 0.0, 0.0)),
 ) -> tuple[float, float]:
     """Roll and pitch (degrees) added to the trim (roll, pitch) by the regulator.
 
     axes are forward and left; gains are kp (deg/m), kd (deg/(m/s)) and the most tilt
-    the result may have as a vector. An axis whose speed estimate has run away asks for
-    nothing (it keeps the trim)."""
+    the result may have as a vector. point is, forward and left, where the drone should
+    be: position (m), speed (m/s) and acceleration (m/s^2); the default holds the place
+    of the lift-off. An axis whose speed estimate has run away asks for nothing (it
+    keeps the trim)."""
     kp, kd = (G * math.radians(k) for k in gains[:2])  # m/s^2 per m, per m/s
     most = gains[2]
     wanted: list[float] = []
-    for axis, axis_trim in zip(axes, (trim[1], trim[0]), strict=True):  # pitch, roll
+    for axis, axis_trim, (position, speed, ahead) in zip(
+        axes, (trim[1], trim[0]), point, strict=True
+    ):  # pitch, roll
         if abs(axis.speed) > MAX_SPEED:
             wanted.append(0.0)
             continue
-        accel = -kp * axis.position - kd * axis.speed  # m/s^2 back against the drift
+        # m/s^2 back against the drift away from the point, plus the point's own
+        accel = -kp * (axis.position - position) - kd * (axis.speed - speed) + ahead
         # a positive tilt pushes towards negative position: -tilt_accel(tilt) + pull = accel
         wanted.append(accel_tilt(axis.pull - accel) - axis_trim)
     pitch, roll = wanted
@@ -319,6 +326,8 @@ class ImuHold(Diagnosis):
         self._start: list[tuple[float, float, float, tuple[float, float], float | None]] = []
         self._offset: tuple[float, float] | None = None  # IMU position when the walls start
         self._axes: tuple[Axis, Axis] | None = None  # forward, left
+        # where to steer, forward and left: position, speed, accel; set under _imu_lock
+        self._point: tuple[tuple[float, float, float], ...] = ((0.0, 0.0, 0.0),) * 2
         self._output = (0.0, 0.0)
         self._wall_readings = 0
         self._pairs: tuple[list[tuple[float, float]], ...] = ([], [])  # (speed, force)
@@ -459,7 +468,7 @@ class ImuHold(Diagnosis):
             if self._offset is None and now - self._hover_since >= self._zero_time / 2:
                 self._offset = (forward.position, left.position)  # where the walls start
             self._output = thrust_vector(
-                (forward, left), self._trim, (self._kp, self._kd, self._max_tilt)
+                (forward, left), self._trim, (self._kp, self._kd, self._max_tilt), self._point
             )
             if readings != self._wall_readings:  # a new wall reading: pair it for the fit
                 self._wall_readings = readings
@@ -665,6 +674,22 @@ def notch_label(args: argparse.Namespace) -> str:
 
 def main() -> None:
     parser = make_parser(__doc__, MAX_HOVER, 10.0)
+    add_hold_args(parser)
+    args = parser.parse_args()
+    check_args(parser, args)
+    check_hold_args(parser, args)
+    saved, rpm = set_notch(args.uri, args)
+    notch = notch_label(args)
+    print(f"Notch: {notch}")
+    try:
+        fly_hold(args, notch, rpm)
+    finally:
+        if not args.keep_notch:
+            restore_notch(args.uri, saved)
+
+
+def add_hold_args(parser: argparse.ArgumentParser) -> None:
+    """The regulator's, the drag model's and the notch's arguments."""
     parser.add_argument("--kp", type=float, default=KP, help="deg per m of estimated drift")
     parser.add_argument("--kd", type=float, default=KD, help="deg per m/s of estimated speed")
     parser.add_argument("--max-tilt", type=float, default=MAX_TILT, help="deg added at most")
@@ -688,8 +713,10 @@ def main() -> None:
     )
     parser.add_argument("--blend", type=float, default=BLEND, help="s, drag vs tilt")
     add_notch_args(parser)
-    args = parser.parse_args()
-    check_args(parser, args)
+
+
+def check_hold_args(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
+    """Checks what add_hold_args() added, sets args.mu_axes and prints the gains."""
     check_notch_args(parser, args)
     if not 0 < args.max_tilt <= 5:
         parser.error("--max-tilt must be above 0 and at most 5 degrees")
@@ -711,20 +738,22 @@ def main() -> None:
         + (", scaled by the rotor speed" if args.drag_thrust else "")
         + (", fitted in the air" if args.mu_online else "")
     )
-    saved, rpm = set_notch(args.uri, args)
-    notch = notch_label(args)
-    print(f"Notch: {notch}")
-    try:
-        fly_hold(args, notch, rpm)
-    finally:
-        if not args.keep_notch:
-            restore_notch(args.uri, saved)
 
 
-def fly_hold(args: argparse.Namespace, notch: str, rpm: bool) -> None:
+def fly_hold(
+    args: argparse.Namespace,
+    notch: str,
+    rpm: bool,
+    prefix: str = "imu",
+    hold: Callable[..., ImuHold] | None = None,
+    extra: dict[str, object] | None = None,
+) -> None:
+    """One flight; `hold` builds the ImuHold (by default ImuHold itself), `extra` adds to
+    the summary."""
+    hold = hold or ImuHold
     run(
         args,
-        "imu",
+        prefix,
         correct=lambda diagnosis, roll, pitch: diagnosis.regulator(roll, pitch),
         extra={
             "kp": args.kp,
@@ -738,8 +767,9 @@ def fly_hold(args: argparse.Namespace, notch: str, rpm: bool) -> None:
             "takeoff_speed": int(args.takeoff_speed),
             "blend": args.blend,
             "notch": notch,
+            **(extra or {}),
         },
-        make=lambda monitor, max_range, zero_time: ImuHold(
+        make=lambda monitor, max_range, zero_time: hold(
             monitor,
             max_range,
             zero_time,

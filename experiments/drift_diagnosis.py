@@ -175,6 +175,7 @@ class Diagnosis(MotorPlot):
         self._phase = "ground"
         self._command = (0.0, 0.0)  # roll, pitch in deg
         self._walls: dict[str, float | None] = dict.fromkeys(SIDES)  # m, None = no wall
+        self.ignore: set[str] = set()  # sides whose sensor is not trusted: never a wall
         self._last_raw: dict[str, float] = {}
         self._hover_start: int | None = None  # drone ms
         self._samples: dict[str, list[float]] = {side: [] for side in SIDES}
@@ -205,7 +206,7 @@ class Diagnosis(MotorPlot):
                 metres = data[name] / 1000
                 last = self._last_raw.get(side)
                 self._last_raw[side] = metres
-                if not 0 < metres <= self._max_range:
+                if side in self.ignore or not 0 < metres <= self._max_range:
                     self._walls[side] = None
                 elif last is None or abs(metres - last) <= JUMP:
                     self._walls[side] = metres
@@ -442,6 +443,13 @@ def make_parser(doc: str | None, max_hover: float, hover: float) -> argparse.Arg
     parser.add_argument(
         "--max-range", type=float, default=MAX_RANGE, help="m, a longer reading is no wall"
     )
+    parser.add_argument(
+        "--ignore",
+        nargs="+",
+        choices=SIDES,
+        default=[],
+        help="sides whose sensor is broken: their readings are thrown away",
+    )
     parser.set_defaults(max_hover=max_hover)
     return parser
 
@@ -475,6 +483,9 @@ def run(
     result = "landed"
     monitor = Monitor(CUT_HEIGHT)
     diagnosis = make(monitor, args.max_range, zero_time)
+    diagnosis.ignore = set(getattr(args, "ignore", []))
+    if diagnosis.ignore:
+        print(f"Ignored sensors: {', '.join(sorted(diagnosis.ignore))}")
 
     cflib.crtp.init_drivers()
     with SyncCrazyflie(args.uri, cf=Crazyflie(rw_cache="./cache")) as scf:
