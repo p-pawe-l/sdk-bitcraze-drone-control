@@ -9,6 +9,11 @@ uv run python experiments/record_takeoff.py radio://0/80/2M --hover 1 --roll -0.
 
 With --balance the drone is steered back to the takeoff point using the IMU only. The
 IMU position drifts, so the drone may swing and slowly wander off.
+
+--notch sets the firmware notch filter for the flight, as in imu_hold.py: rpm (the
+default) follows the motors and runs only when the drone reports RPM (the flight says
+whether it ran), static cuts --notch-freq, off switches both off. The settings before the
+flight are put back after it, unless --keep-notch.
 """
 
 import argparse
@@ -22,6 +27,8 @@ import cflib.crtp
 from cflib.crazyflie import Crazyflie
 from cflib.crazyflie.log import LogConfig
 from cflib.crazyflie.syncCrazyflie import SyncCrazyflie
+from drift_diagnosis import append_csv
+from imu_hold import add_notch_args, check_notch_args, notch_label, restore_notch, set_notch
 from short_hover import MAX_HOVER, MAX_TRIM, MIN_BATTERY, MONITOR_VARIABLES, Monitor, fly
 
 from sdk_bitcraze_drone_control.cflib_backend.ImuPosition import (
@@ -76,6 +83,8 @@ SUMMARY_COLUMNS = [
     "measured_y_cm",  # left +, right -
     "note",
     "balance",
+    "notch",
+    "rpm_notches",  # filters running in the hover, on average; empty when not logged
 ]
 
 
@@ -90,6 +99,7 @@ class Recorder:
         self._phase = "takeoff"
         self._command = (0.0, 0.0)
         self._start: float | None = None
+        self._notch: list[tuple[int, float]] = []  # in the hover: filters running, motor Hz
 
     def start(self) -> None:
         self._imu.reset()
@@ -101,6 +111,27 @@ class Recorder:
     def on_command(self, phase: str, roll: float, pitch: float) -> None:
         self._phase = phase
         self._command = (roll, pitch)
+
+    def on_notch(self, _timestamp: int, data: dict[str, float], _config: object = None) -> None:
+        if self._phase == "hover":
+            speed = sum(data[f"imu_rpmf.f{i}"] for i in range(1, 5)) / 4
+            self._notch.append((int(data["imu_rpmf.active"]), speed))
+
+    def notch_report(self) -> float | None:
+        """Prints whether the RPM notch ran in the hover; the filters running on average."""
+        if not self._notch:
+            print("RPM notch: no data from the hover")
+            return None
+        active = sum(n for n, _ in self._notch) / len(self._notch)
+        if active > 0:
+            speed = sum(hz for _, hz in self._notch) / len(self._notch)
+            print(f"RPM notch: {active:.1f} filters running, motors at {speed:.0f} Hz")
+        else:
+            print(
+                "RPM notch: never ran, the drone reports no RPM."
+                " Use --notch static --notch-freq <Hz>"
+            )
+        return round(active, 1)
 
     def on_data(self, timestamp: int, data: dict[str, float], _config: object = None) -> None:
         self._imu.on_data(timestamp, data)
@@ -220,7 +251,9 @@ def main() -> None:
     parser.add_argument("--pitch", type=float, default=DEFAULT_PITCH, help="trim in degrees")
     parser.add_argument("--balance", action="store_true", help="steer back using the IMU")
     parser.add_argument("--regulator", action="store_true", help="steer using air drag")
+    add_notch_args(parser)
     args = parser.parse_args()
+    check_notch_args(parser, args)
     if args.balance and args.regulator:
         parser.error("use --balance or --regulator, not both")
     max_hover = MAX_BALANCE_HOVER if args.balance or args.regulator else MAX_HOVER
@@ -229,6 +262,18 @@ def main() -> None:
     if not (abs(args.roll) <= MAX_TRIM and abs(args.pitch) <= MAX_TRIM):
         parser.error(f"--roll and --pitch must be within +-{MAX_TRIM} degrees")
 
+    saved, rpm = set_notch(args.uri, args)
+    notch = notch_label(args)
+    print(f"Notch: {notch}")
+    try:
+        record(args, notch, rpm and args.notch in ("rpm", "both"))
+    finally:
+        if not args.keep_notch:
+            restore_notch(args.uri, saved)
+
+
+def record(args: argparse.Namespace, notch: str, watch_rpm: bool) -> None:
+    """One recorded flight; watch_rpm logs whether the RPM notch runs."""
     name = datetime.now().strftime("%Y-%m-%d_%H-%M-%S") + ".csv"
     result = "landed"
     monitor = Monitor(CUT_HEIGHT)
@@ -252,12 +297,21 @@ def main() -> None:
             imu_log.add_variable(variable, "float")
         cf.log.add_config(monitor_log)
         cf.log.add_config(imu_log)
+        notch_log = LogConfig(name="rpm_notch", period_in_ms=100)
+        if watch_rpm:
+            notch_log.add_variable("imu_rpmf.active", "uint8_t")
+            for i in range(1, 5):
+                notch_log.add_variable(f"imu_rpmf.f{i}", "float")  # Hz, 0 when unknown
+            notch_log.data_received_cb.add_callback(recorder.on_notch)
+            cf.log.add_config(notch_log)
         monitor_log.data_received_cb.add_callback(monitor.on_data)
         imu_log.data_received_cb.add_callback(recorder.on_data)
 
         print("Calibrating, do not move the drone...")
         monitor_log.start()
         imu_log.start()
+        if watch_rpm:
+            notch_log.start()
         try:
             if not imu.wait_calibrated(3 * CALIBRATION):
                 raise SystemExit("No IMU data from the drone")
@@ -299,6 +353,8 @@ def main() -> None:
             finally:
                 cf.supervisor.send_arming_request(False)
         finally:
+            if watch_rpm:
+                notch_log.stop()
             imu_log.stop()
             monitor_log.stop()
             time.sleep(0.2)  # let the last packets leave before the link closes
@@ -309,6 +365,7 @@ def main() -> None:
     save(FLIGHTS / name, COLUMNS, recorder.rows)
     print_angles(recorder.rows)
     print(f"Saved {len(recorder.rows)} rows to {FLIGHTS / name}")
+    rpm_notches = recorder.notch_report() if watch_rpm else None
 
     measured_x: float | str = ""
     measured_y: float | str = ""
@@ -323,7 +380,9 @@ def main() -> None:
     row = [name, args.uri, protocol, result, args.hover, args.roll, args.pitch, round(battery, 2)]
     row += [round(x * 100, 1), round(y * 100, 1), measured_x, measured_y, note]
     row.append("regulator" if args.regulator else int(args.balance))
-    save(FLIGHTS / "summary.csv", SUMMARY_COLUMNS, [row])
+    row += [notch, "" if rpm_notches is None else rpm_notches]
+    # merges the new columns into an older summary.csv
+    append_csv(FLIGHTS / "summary.csv", SUMMARY_COLUMNS, [row], header=False)
     print(f"IMU says x={x * 100:+.0f} cm, y={y * 100:+.0f} cm")
 
 

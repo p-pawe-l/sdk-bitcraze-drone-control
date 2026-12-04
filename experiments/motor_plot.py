@@ -67,6 +67,8 @@ setTimeout(poll,100)}poll();addEventListener('resize',draw);
 class MotorPlot:
     """Collects motor data and serves the page."""
 
+    page = PAGE  # a subclass may serve its own page
+
     def __init__(self) -> None:
         self._rows: deque[list[float]] = deque(maxlen=MAX_ROWS)
         self._count = 0
@@ -109,7 +111,7 @@ class MotorPlot:
                         after = 0
                     self._send(json.dumps(plot.since(after)), "application/json")
                 elif url.path == "/":
-                    self._send(PAGE, "text/html; charset=utf-8")
+                    self._send(plot.page, "text/html; charset=utf-8")
                 else:
                     self.send_error(404)
 
