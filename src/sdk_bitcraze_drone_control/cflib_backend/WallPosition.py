@@ -1,105 +1,149 @@
+"""Position of a drone in the room, measured from its distances to the walls.
+
+The Multi-ranger logs the distance to the nearest obstacle in four directions, in
+millimetres. A reading of zero (a failed measurement) or beyond MAX_WALL_DISTANCE_METRES
+means that no wall is in range on that side.
+
+Each axis of the room has two walls. Facing +x, the drone measures x from the wall
+behind it (x equals the distance behind) and from the wall in front of it (x equals the
+room's length minus the distance ahead); y likewise from the walls to its right and to
+its left. Both walls give the same coordinate, so when both are in range their average
+is more precise, and when they disagree something stands between the drone and one of
+them, or the drone is turned.
+
+At the start the drone stands still on the ground, and its position must be certain:
+every axis needs a wall, both walls of an axis must agree, and a wall counts only when
+it was seen in at least half of the packets. In flight the position follows the drone
+packet by packet: a single sudden jump of one reading is taken as noise, and when the
+two walls disagree, the one closer to the previous position wins.
+
+The sensors sit SENSOR_OFFSET_METRES from the drone's centre; that offset has not been
+measured yet.
+"""
+
+from typing import NamedTuple
+
 from sdk_bitcraze_drone_control.cflib_backend.Room import Room
 
 SIDES = ("front", "back", "left", "right")
-MAX_RANGE = 3.0  # m, a longer reading counts as "no wall" found
-JUMP = 0.25  # m between two readings of one side: a single such reading is taken as noise
-AGREE = 0.10  # m, how far the walls on both sides of an axis may disagree
-SENSOR_OFFSET = 0.0  # m from the drone's centre to a Multi-ranger sensor; not measured yet
+MILLIMETRES_PER_METRE = 1000
+MAX_WALL_DISTANCE_METRES = 3.0
+NOISE_JUMP_METRES = 0.25
+WALL_AGREEMENT_METRES = 0.10
+SENSOR_OFFSET_METRES = 0.0
+
+RangesPacket = dict[str, float]
+WallDistances = dict[str, float | None]
 
 
-def metres(data: dict[str, float], side: str) -> float | None:
-    """Distance to the wall."""
-    value = data[f"range.{side}"] / 1000
-    return value if 0 < value <= MAX_RANGE else None
+class Axis(NamedTuple):
+    name: str
+    side_facing_origin: str
+    side_facing_far_wall: str
+    room_size: float
+
+
+def wall_distance(ranges_packet: RangesPacket, side: str) -> float | None:
+    distance = ranges_packet[f"range.{side}"] / MILLIMETRES_PER_METRE
+    wall_in_range = 0 < distance <= MAX_WALL_DISTANCE_METRES
+    return distance if wall_in_range else None
+
+
+def visible_walls(ranges_packet: RangesPacket) -> dict[str, float]:
+    distances = {side: wall_distance(ranges_packet, side) for side in SIDES}
+    return {side: distance for side, distance in distances.items() if distance is not None}
+
+
+def walls_agree(first_position: float, second_position: float) -> bool:
+    return abs(first_position - second_position) <= WALL_AGREEMENT_METRES
+
+
+def is_noise_jump(new_distance: float | None, previous_distance: float | None) -> bool:
+    if new_distance is None or previous_distance is None:
+        return False
+    return abs(new_distance - previous_distance) > NOISE_JUMP_METRES
 
 
 class WallPosition:
-    """x, y in the room frame (see Room) from the Multi-ranger's distances to the walls."""
-
     def __init__(self, room: Room) -> None:
-        self._room = room
-        self._walls: dict[str, float | None] = dict.fromkeys(SIDES)  # after the jump filter
-        self._last_raw: dict[str, float | None] = dict.fromkeys(SIDES)
-        self._position: tuple[float, float] | None = None
+        self._x_axis = Axis("x", "back", "front", room.length)
+        self._y_axis = Axis("y", "right", "left", room.width)
+        self._filtered_walls: WallDistances = dict.fromkeys(SIDES)
+        self._last_raw_walls: WallDistances = dict.fromkeys(SIDES)
+        self._last_position: tuple[float, float] | None = None
 
-    def start_position(self, readings: list[dict[str, float]]) -> tuple[float, float]:
-        """Where the drone stands, from readings taken while it stands still on the ground."""
-        if not readings:
+    def find_start_position(self, ground_packets: list[RangesPacket]) -> tuple[float, float]:
+        if not ground_packets:
             raise ValueError("no Multi-ranger readings provided")
-        averaged: dict[str, float | None] = {}
+        walls = self._average_walls(ground_packets)
+        x = self._certain_position_on(self._x_axis, walls)
+        y = self._certain_position_on(self._y_axis, walls)
+        self._filtered_walls = walls
+        self._last_raw_walls = dict(walls)
+        self._last_position = (x, y)
+        return x, y
+
+    def update_position(self, ranges_packet: RangesPacket) -> tuple[float, float] | None:
+        self._filter_noise_jumps(ranges_packet)
+        previous_x, previous_y = self._last_position or (None, None)
+        x = self._likely_position_on(self._x_axis, previous_x)
+        y = self._likely_position_on(self._y_axis, previous_y)
+        if x is None or y is None:
+            return None
+        self._last_position = (x, y)
+        return x, y
+
+    @staticmethod
+    def _average_walls(ground_packets: list[RangesPacket]) -> WallDistances:
+        averaged: WallDistances = {}
         for side in SIDES:
-            values = [m for data in readings if (m := metres(data, side)) is not None]
-            # a wall seen in fewer than half of the packets is noise or something passing by
-            averaged[side] = sum(values) / len(values) if len(values) * 2 >= len(readings) else None
-        position = []
-        for axis, low, high, size in self._axes():
-            candidates = self._candidates(averaged, low, high, size)
-            if not candidates:
-                raise ValueError(f"no wall within {MAX_RANGE} m along {axis}")
-            if len(candidates) == 2 and abs(candidates[0] - candidates[1]) > AGREE:
-                raise ValueError(
-                    f"the {low} and {high} walls disagree on {axis} by"
-                    f" {abs(candidates[0] - candidates[1]) * 100:.0f} cm:"
-                    " is the drone facing +x, is the room size right, is something in the way?"
-                )
-            position.append(sum(candidates) / len(candidates))
-        x, y = position
-        self._walls = averaged
-        self._last_raw = dict(averaged)  # a copy: the jump filter changes the two apart
-        self._position = (x, y)
-        return x, y
-
-    def update(self, data: dict[str, float]) -> tuple[float, float] | None:
-        """The position from one log packet; None when an axis cannot be measured."""
-        self._filter_and_update_walls(data)
-        previous = self._position
-        position = []
-        for k, (_, low, high, size) in enumerate(self._axes()):
-            candidates = self._candidates(self._walls, low, high, size)
-            value = self._choose(candidates, None if previous is None else previous[k])
-            if value is None:
-                return None
-            position.append(value)
-        x, y = position
-        self._position = (x, y)
-        return x, y
-
-    def _axes(self) -> list[tuple[str, str, str, float]]:
-        """(axis, side measuring from 0, side measuring from the far wall, room size)."""
-        return [
-            ("x", "back", "front", self._room.length),
-            ("y", "right", "left", self._room.width),
-        ]
+            distances = [
+                distance
+                for packet in ground_packets
+                if (distance := wall_distance(packet, side)) is not None
+            ]
+            seen_often_enough = len(distances) * 2 >= len(ground_packets)
+            averaged[side] = sum(distances) / len(distances) if seen_often_enough else None
+        return averaged
 
     @staticmethod
-    def _candidates(
-        walls: dict[str, float | None], low: str, high: str, size: float
-    ) -> list[float]:
-        result = []
-        if (wall := walls[low]) is not None:
-            result.append(wall + SENSOR_OFFSET)
-        if (wall := walls[high]) is not None:
-            result.append(size - wall - SENSOR_OFFSET)
-        return result
+    def _candidate_positions(axis: Axis, walls: WallDistances) -> list[float]:
+        positions = []
+        if (distance_to_origin_wall := walls[axis.side_facing_origin]) is not None:
+            positions.append(distance_to_origin_wall + SENSOR_OFFSET_METRES)
+        if (distance_to_far_wall := walls[axis.side_facing_far_wall]) is not None:
+            positions.append(axis.room_size - distance_to_far_wall - SENSOR_OFFSET_METRES)
+        return positions
 
-    @staticmethod
-    def _choose(candidates: list[float], previous: float | None) -> float | None:
+    def _certain_position_on(self, axis: Axis, walls: WallDistances) -> float:
+        candidates = self._candidate_positions(axis, walls)
+        if not candidates:
+            raise ValueError(f"no wall within {MAX_WALL_DISTANCE_METRES} m along {axis.name}")
+        if len(candidates) == 2 and not walls_agree(*candidates):
+            difference_centimetres = abs(candidates[0] - candidates[1]) * 100
+            raise ValueError(
+                f"the {axis.side_facing_origin} and {axis.side_facing_far_wall} walls disagree"
+                f" on {axis.name} by {difference_centimetres:.0f} cm: is the drone facing +x,"
+                " is the room size right, is something in the way?"
+            )
+        return sum(candidates) / len(candidates)
+
+    def _likely_position_on(self, axis: Axis, previous_position: float | None) -> float | None:
+        candidates = self._candidate_positions(axis, self._filtered_walls)
         if not candidates:
             return None
         if len(candidates) == 1:
             return candidates[0]
-        a, b = candidates
-        if abs(a - b) <= AGREE:
-            return (a + b) / 2
-        if previous is None:
-            return None  # one of them sees something else, and nothing tells which
-        return min(candidates, key=lambda value: abs(value - previous))
+        if walls_agree(*candidates):
+            return sum(candidates) / len(candidates)
+        if previous_position is None:
+            return None
+        return min(candidates, key=lambda candidate: abs(candidate - previous_position))
 
-    def _filter_and_update_walls(self, data: dict[str, float]) -> None:
-        """A single jump keeps the previous reading; a real change passes next time."""
+    def _filter_noise_jumps(self, ranges_packet: RangesPacket) -> None:
         for side in SIDES:
-            wall = metres(data, side)
-            last = self._last_raw[side]
-            self._last_raw[side] = wall
-            if wall is None or last is None or abs(wall - last) <= JUMP:
-                self._walls[side] = wall
+            new_distance = wall_distance(ranges_packet, side)
+            previous_distance = self._last_raw_walls[side]
+            self._last_raw_walls[side] = new_distance
+            if not is_noise_jump(new_distance, previous_distance):
+                self._filtered_walls[side] = new_distance

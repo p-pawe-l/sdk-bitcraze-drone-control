@@ -10,10 +10,15 @@ from sdk_bitcraze_drone_control.cflib_backend.CflibLighthouseDroneController imp
 )
 from sdk_bitcraze_drone_control.cflib_backend.CflibScanner import CflibScanner
 from sdk_bitcraze_drone_control.cflib_backend.DeckType import DeckType
+from sdk_bitcraze_drone_control.cflib_backend.Room import Room
 from sdk_bitcraze_drone_control.data_model.DroneInfo import DroneInfo
 
 
 class CflibDroneFactory(DroneFactory):
+    def __init__(self, room: Room | None = None):
+        """`room` is needed by Multi-ranger (LIDAR) drones: they measure in it."""
+        self._room = room
+
     def create_scanner(self) -> Scanner:
         return CflibScanner()
 
@@ -24,4 +29,9 @@ class CflibDroneFactory(DroneFactory):
             case DeckType.LIGHTHOUSE:
                 return CflibLighthouseDroneController(info)
             case DeckType.LIDAR:
-                return CflibLidarDroneController(info)
+                if self._room is None:
+                    raise ValueError(
+                        "A Multi-ranger drone needs the room: "
+                        "CflibDroneFactory(room=Room(length, width))"
+                    )
+                return CflibLidarDroneController(info, self._room)
