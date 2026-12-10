@@ -17,10 +17,13 @@ class WallPosition:
     """x, y in the room frame (see Room) from the Multi-ranger's distances to the walls."""
 
     def __init__(self, room: Room) -> None:
-        self._room = room
+        self._room: Room = room
         self._walls: dict[str, float | None] = dict.fromkeys(SIDES)  # after the jump filter
         self._last_raw: dict[str, float | None] = dict.fromkeys(SIDES)
         self._position: tuple[float, float] | None = None
+
+    def get_room(self) -> Room:
+        return self._room
 
     def start_position(self, readings: list[dict[str, float]]) -> tuple[float, float]:
         """Where the drone stands, from readings taken while it stands still on the ground."""
