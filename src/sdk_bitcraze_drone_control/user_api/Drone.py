@@ -154,7 +154,7 @@ class Drone:
         """Runs `action` in a background thread; its error is kept for wait()."""
 
         def target() -> None:
-            try:
+            try: 
                 action(*args)
             except Exception as error:
                 self._error = error

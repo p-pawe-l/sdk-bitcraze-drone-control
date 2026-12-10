@@ -7,6 +7,7 @@ from cflib.crazyflie.log import LogConfig
 from cflib.crazyflie.syncCrazyflie import SyncCrazyflie
 
 from sdk_bitcraze_drone_control.backend.DroneController import DroneController
+from sdk_bitcraze_drone_control.user_api.PathPlanner import PathPlanner
 from sdk_bitcraze_drone_control.cflib_backend.CflibDroneInfo import CflibDroneInfo
 from sdk_bitcraze_drone_control.data_model.Position import Position
 from sdk_bitcraze_drone_control.data_model.SensorReadings import SensorReadings
@@ -35,7 +36,7 @@ class CflibDroneController(DroneController, ABC):
         self._values_time: float | None = None  # when the latest packet arrived
         self._values_lock = threading.Lock()  # written by cflib's thread, read by ours
         self._first_packet = threading.Event()
-
+        
     @property
     def _cf(self) -> Crazyflie:
         if self._scf is None:
@@ -84,8 +85,10 @@ class CflibDroneController(DroneController, ABC):
         with self._values_lock:
             values = dict(self._values)
             received = self._values_time
+        
         if received is None:
             raise RuntimeError(f"{self._info.id}: no sensor data received yet")
+        
         return SensorReadings(
             timestamp=received,
             position=Position(
