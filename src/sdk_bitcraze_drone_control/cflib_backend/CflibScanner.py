@@ -11,4 +11,4 @@ class CflibScanner(Scanner):
 
     def scan(self) -> list[DroneInfo]:
         cflib.crtp.init_drivers()
-        return [CflibDroneInfo(uri, DeckType.LIDAR) for uri, _ in cflib.crtp.scan_interfaces()]
+        return [CflibDroneInfo(uri, DeckType.LIGHTHOUSE) for uri, _ in cflib.crtp.scan_interfaces()]
