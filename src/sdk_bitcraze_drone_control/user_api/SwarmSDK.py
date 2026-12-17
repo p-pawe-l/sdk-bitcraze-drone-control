@@ -36,9 +36,42 @@ class SwarmSDK:
     def connect_swarm(
         self, infos: list[DroneInfo], timeout: float = DEFAULT_CONNECT_TIMEOUT
     ) -> Swarm:
+        """Open swarm links sequentially and roll back this group if connection fails.
+
+        Args:
+            infos: At least two distinct drones not already connected to this SDK.
+            timeout: Telemetry timeout in seconds per drone.
+
+        Returns:
+            The connected swarm in the requested order.
+
+        Raises:
+            ValueError: If the group is too small or an ID is already in use.
+            TimeoutError: If a drone does not supply telemetry in time.
+            ConnectionError: If the backend cannot establish a link.
+        """
         if len(infos) < 2:
             raise ValueError("A swarm requires at least 2 drones")
-        return Swarm([self.connect(info, timeout) for info in infos])
+        ids = {drone.id for drone in self._drones}
+        for info in infos:
+            if info.id in ids:
+                raise ValueError(f"Duplicate or already connected drone: {info.id}")
+            ids.add(info.id)
+
+        connected: list[Drone] = []
+        try:
+            for info in infos:
+                connected.append(self.connect(info.for_swarm(), timeout))
+            return Swarm(connected)
+        except BaseException as error:
+            for drone in reversed(connected):
+                try:
+                    drone.disconnect()
+                except Exception as cleanup_error:
+                    error.add_note(f"{drone.id}: disconnect failed: {cleanup_error}")
+                else:
+                    self._drones.remove(drone)
+            raise
 
     def close(self) -> None:
         """Disconnects every drone (landing it first if needed) and closes the logger."""
