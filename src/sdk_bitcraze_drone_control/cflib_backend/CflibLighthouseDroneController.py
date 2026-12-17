@@ -1,12 +1,18 @@
+import math
 import threading
 
-from cflib.positioning.position_hl_commander import PositionHlCommander
+from cflib.crazyflie.high_level_commander import HighLevelCommander
 
 from sdk_bitcraze_drone_control.cflib_backend.CflibDroneController import CflibDroneController
 from sdk_bitcraze_drone_control.cflib_backend.CflibDroneInfo import CflibDroneInfo
+from sdk_bitcraze_drone_control.cflib_backend.FlightCommandWait import FlightCommandWait
 from sdk_bitcraze_drone_control.data_model.Position import Position
 
+FLIGHT_SPEED_M_S = 0.5
+YAW_RATE_DEG_S = 45.0
+MIN_DURATION_S = 1.0
 STOP_DURATION_S = 1.0
+LANDING_MARGIN_S = 0.5
 
 
 class CflibLighthouseDroneController(CflibDroneController):
@@ -25,8 +31,9 @@ class CflibLighthouseDroneController(CflibDroneController):
             None.
         """
         super().__init__(info)
-        self._flight_commander: PositionHlCommander | None = None
-        self._stopped = threading.Event()
+        self._target_yaw_deg: float | None = None  # None while grounded
+        self._command_wait = FlightCommandWait(info.id)
+        self._command_lock = threading.Lock()
 
     def connect(self, timeout: float) -> None:
         """Connect and configure Lighthouse positioning, closing the link if setup fails.
@@ -51,7 +58,7 @@ class CflibLighthouseDroneController(CflibDroneController):
             raise
 
     def disconnect(self) -> None:
-        """Release the commander before closing the radio link.
+        """Clear the flight target before closing the radio link.
 
         Args:
             None.
@@ -62,24 +69,23 @@ class CflibLighthouseDroneController(CflibDroneController):
         Raises:
             None.
         """
-        self._flight_commander = None
+        self._target_yaw_deg = None
         super().disconnect()
 
-    def _require_commander(self) -> PositionHlCommander:
-        """Return the commander for the current flight.
+    @property
+    def _commander(self) -> HighLevelCommander:
+        """Get the firmware trajectory interface for the current link.
 
         Args:
             None.
 
         Returns:
-            The active position commander.
+            The connected drone's high-level commander.
 
         Raises:
-            RuntimeError: If no flight is active.
+            ConnectionError: If the drone is disconnected.
         """
-        if self._flight_commander is None:
-            raise RuntimeError(f"{self._info.id}: not flying, take off first")
-        return self._flight_commander
+        return self._cf.high_level_commander
 
     def takeoff(self, height: float) -> None:
         """Start a flight from the latest measured position.
@@ -93,19 +99,41 @@ class CflibLighthouseDroneController(CflibDroneController):
         Raises:
             ConnectionError: If the drone is disconnected.
             RuntimeError: If already flying or telemetry is unavailable.
+            ValueError: If the target height is not finite and positive.
         """
         if not self.is_connected():
             raise ConnectionError(f"{self._info.id}: not connected")
-        if self._flight_commander is not None:
+        if self._target_yaw_deg is not None:
             raise RuntimeError(f"{self._info.id}: already flying")
+        if not math.isfinite(height) or height <= 0:
+            raise ValueError("Takeoff height must be finite and positive")
 
-        start = self.get_position()
-        commander = PositionHlCommander(self._cf, x=start.x, y=start.y, z=start.z)
-        self._flight_commander = commander
-        commander.take_off(height)
+        with self._command_lock:
+            self._command_wait.begin_command()
+            start = self.get_readings()
+            duration_s = max(MIN_DURATION_S, abs(height - start.position.z) / FLIGHT_SPEED_M_S)
+            self._commander.takeoff(height, duration_s, yaw=None)
+            self._target_yaw_deg = start.yaw
+        self._command_wait.wait(duration_s)
+
+    def _require_flight(self) -> float:
+        """Check that the drone has an active flight target.
+
+        Args:
+            None.
+
+        Returns:
+            The commanded heading in degrees.
+
+        Raises:
+            RuntimeError: If no flight is active.
+        """
+        if self._target_yaw_deg is None:
+            raise RuntimeError(f"{self._info.id}: not flying, take off first")
+        return self._target_yaw_deg
 
     def goto(self, position: Position) -> None:
-        """Fly to a waypoint and wait for the planned travel time.
+        """Fly to a waypoint while preserving the commanded heading.
 
         Args:
             position: Absolute Lighthouse coordinates in meters.
@@ -114,33 +142,61 @@ class CflibLighthouseDroneController(CflibDroneController):
             None.
 
         Raises:
-            RuntimeError: If no flight is active or telemetry is missing after a stop.
+            RuntimeError: If no flight is active or telemetry is unavailable.
         """
-        commander = self._require_commander()
-        self._stopped.clear()
-        commander.go_to(position.x, position.y, position.z)
-        if self._stopped.is_set():
-            # cflib caches the original target after its blocking wait, even on interruption.
-            # It has no public setter for the starting point of the next trajectory.
-            actual = self.get_position()
-            commander._x, commander._y, commander._z = actual.x, actual.y, actual.z
+        with self._command_lock:
+            yaw_deg = self._require_flight()
+            self._command_wait.begin_command()
+            distance_m = self.get_position().distance_to(position)
+            duration_s = max(MIN_DURATION_S, distance_m / FLIGHT_SPEED_M_S)
+            self._move(position, yaw_deg, duration_s)
+        self._command_wait.wait(duration_s)
 
     def rotate(self, yaw: float) -> None:
-        """Reject rotation because PositionHlCommander does not expose yaw control.
+        """Turn in place to an absolute heading in the Lighthouse frame.
 
         Args:
-            yaw: Requested yaw in degrees.
+            yaw: Target heading in degrees.
 
         Returns:
             None.
 
         Raises:
-            NotImplementedError: Always.
+            RuntimeError: If no flight is active or telemetry is unavailable.
+            ValueError: If yaw is not finite.
         """
-        raise NotImplementedError("Lighthouse rotation is not supported by PositionHlCommander")
+        if not math.isfinite(yaw):
+            raise ValueError("Yaw must be finite")
+        with self._command_lock:
+            self._require_flight()
+            self._command_wait.begin_command()
+            current = self.get_readings()
+            turn_deg = math.remainder(yaw - current.yaw, 360.0)
+            duration_s = max(MIN_DURATION_S, abs(turn_deg) / YAW_RATE_DEG_S)
+            self._move(current.position, math.remainder(yaw, 360.0), duration_s)
+        self._command_wait.wait(duration_s)
+
+    def _move(self, position: Position, yaw_deg: float, duration_s: float) -> None:
+        """Send an absolute trajectory while the caller holds the command lock.
+
+        Args:
+            position: Lighthouse target in meters.
+            yaw_deg: Absolute heading in degrees.
+            duration_s: Planned travel time in seconds.
+
+        Returns:
+            None.
+
+        Raises:
+            ConnectionError: If the link is unavailable.
+        """
+        self._commander.go_to(
+            position.x, position.y, position.z, yaw=math.radians(yaw_deg), duration_s=duration_s
+        )
+        self._target_yaw_deg = yaw_deg
 
     def land(self) -> None:
-        """Land and release the commander after touchdown.
+        """Descend to the Lighthouse floor and stop the motors after the landing margin.
 
         Args:
             None.
@@ -149,10 +205,17 @@ class CflibLighthouseDroneController(CflibDroneController):
             None.
 
         Raises:
-            RuntimeError: If no flight is active.
+            RuntimeError: If no flight is active or telemetry is unavailable.
         """
-        self._require_commander().land()
-        self._flight_commander = None
+        # A concurrent stop must never shorten the descent and cut the motors early.
+        with self._command_lock:
+            self._require_flight()
+            self._command_wait.begin_landing()
+            duration_s = max(MIN_DURATION_S, self.get_position().z / FLIGHT_SPEED_M_S)
+            self._commander.land(0.0, duration_s, yaw=None)
+            self._command_wait.wait(duration_s + LANDING_MARGIN_S)
+            self._commander.stop()
+            self._target_yaw_deg = None
 
     def stop(self) -> None:
         """Override the current trajectory with a hold at the measured position.
@@ -166,9 +229,8 @@ class CflibLighthouseDroneController(CflibDroneController):
         Raises:
             RuntimeError: If no flight is active or telemetry is unavailable.
         """
-        self._require_commander()
-        current = self.get_position()
-        self._cf.high_level_commander.go_to(
-            current.x, current.y, current.z, yaw=0.0, duration_s=STOP_DURATION_S, relative=False
-        )
-        self._stopped.set()
+        with self._command_lock:
+            self._require_flight()
+            current = self.get_readings()
+            self._move(current.position, current.yaw, STOP_DURATION_S)
+            self._command_wait.interrupt()
