@@ -1,4 +1,5 @@
-from unittest.mock import Mock, patch
+import math
+from unittest.mock import Mock, create_autospec, patch
 
 import pytest
 from cflib.crazyflie.high_level_commander import HighLevelCommander
@@ -9,10 +10,11 @@ from sdk_bitcraze_drone_control.cflib_backend.CflibLighthouseDroneController imp
 )
 from sdk_bitcraze_drone_control.cflib_backend.DeckType import DeckType
 from sdk_bitcraze_drone_control.data_model.Position import Position
+from sdk_bitcraze_drone_control.data_model.SensorReadings import SensorReadings
 
 
-def test_stop_holds_absolute_position_and_resets_next_move_origin() -> None:
-    """Interrupt a real PositionHlCommander wait without a radio or wall-clock delays.
+def test_lighthouse_flight_preserves_heading_and_holds_on_stop() -> None:
+    """Check heading and trajectory timing through a flight without radio hardware.
 
     Args:
         None.
@@ -27,23 +29,42 @@ def test_stop_holds_absolute_position_and_resets_next_move_origin() -> None:
     controller = CflibLighthouseDroneController(info)
     link = Mock()
     controller._scf = link
-    commander = Mock(spec=HighLevelCommander)
+    commander = create_autospec(HighLevelCommander, instance=True)
     link.cf.high_level_commander = commander
-    current = Position(0.0, -1.0, 0.5)
+    readings = SensorReadings(0.0, Position(0.0, -1.0, 0.0), 170.0, 4.0, {})
 
     with (
-        patch.object(controller, "get_position", return_value=current),
-        patch("cflib.positioning.position_hl_commander.time.sleep") as sleep,
+        patch.object(controller, "get_readings", return_value=readings),
+        patch.object(controller._command_wait, "wait") as wait,
     ):
         controller.takeoff(0.5)
-        sleep.side_effect = lambda _: controller.stop()
-        controller.goto(Position(3.0, -1.0, 0.5))
-        commander.go_to.assert_called_with(0.0, -1.0, 0.5, yaw=0.0, duration_s=1.0, relative=False)
+        commander.takeoff.assert_called_once_with(0.5, 1.0, yaw=None)
+        readings.position = Position(0.0, -1.0, 0.5)
+        controller.rotate(-100.0)
+        heading = math.radians(-100.0)
+        commander.go_to.assert_called_with(0.0, -1.0, 0.5, yaw=heading, duration_s=2.0)
+        wait.assert_called_with(2.0)
 
-        sleep.side_effect = None
-        commander.go_to.reset_mock()
-        controller.goto(current)
-        commander.go_to.assert_not_called()
+        controller.goto(Position(1.5, -1.0, 0.5))
+        commander.go_to.assert_called_with(1.5, -1.0, 0.5, yaw=heading, duration_s=3.0)
+
+    readings.yaw = 45.0
+    with patch("sdk_bitcraze_drone_control.cflib_backend.FlightCommandWait.time.sleep") as sleep:
+        sleep.side_effect = lambda _: controller.stop()
+        with patch.object(controller, "get_readings", return_value=readings):
+            controller.rotate(90.0)
+        sleep.assert_called_once()
+        commander.go_to.assert_called_with(0.0, -1.0, 0.5, yaw=math.pi / 4, duration_s=1.0)
+        commander.stop.assert_not_called()
+    with (
+        patch.object(controller, "get_readings", return_value=readings),
+        patch.object(controller._command_wait, "wait") as wait,
+    ):
+        controller.goto(Position(1.0, -1.0, 0.5))
+        commander.go_to.assert_called_with(1.0, -1.0, 0.5, yaw=math.pi / 4, duration_s=2.0)
         controller.land()
+        commander.land.assert_called_once_with(0.0, 1.0, yaw=None)
+        wait.assert_called_with(1.5)
+        commander.stop.assert_called_once_with()
         with pytest.raises(RuntimeError, match="not flying"):
             controller.stop()
