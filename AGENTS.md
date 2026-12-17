@@ -1,3 +1,15 @@
+# Bitcraze Crazyflie drone control SDK
+
+We are building a Python SDK for flying a single Bitcraze Crazyflie drone or coordinating
+a swarm. Applications use `SwarmSDK`, `Drone`, and `Swarm` in `user_api/` to issue flight
+commands and monitor telemetry. The SDK separates that public API from the hardware so
+developers can test flight logic without connecting a drone.
+
+Under `src/sdk_bitcraze_drone_control/`, `backend/` defines the contracts shared by
+`cflib_backend/` for real drones and `mock_drone_backend/` for hardware-free tests.
+`data_model/` defines shared flight data, and `flight_logging/` records it. Start with
+`examples/demo_single.py` or `examples/demo_swarm.py` to see the API in use.
+
 # Writing clear Python
 
 Write code a teammate can follow from top to bottom. Prefer the simplest solution that makes
