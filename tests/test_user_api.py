@@ -3,9 +3,13 @@
 import threading
 import time
 from dataclasses import dataclass
+from unittest.mock import patch
 
 import pytest
+from cflib.crtp.radiodriver import RadioDriver
 
+from sdk_bitcraze_drone_control.cflib_backend.CflibDroneInfo import CflibDroneInfo
+from sdk_bitcraze_drone_control.cflib_backend.DeckType import DeckType
 from sdk_bitcraze_drone_control.data_model.DroneInfo import DroneInfo
 from sdk_bitcraze_drone_control.data_model.FlightState import FlightState
 from sdk_bitcraze_drone_control.data_model.Position import Position
@@ -388,3 +392,99 @@ def test_swarm_reports_every_drone_separately():
 
     assert states["d1"].flight is FlightState.READY
     assert states["d2"].flight is FlightState.IDLE
+
+
+def test_swarm_radio_profile_preserves_address_and_explicit_limit() -> None:
+    """Verify that cflib can parse paced links without changing individual connections.
+
+    Args:
+        None.
+
+    Returns:
+        None.
+
+    Raises:
+        AssertionError: If parsing changes the address or discards an explicit limit.
+    """
+    info = CflibDroneInfo("radio://0/80/2M/E7E7E7E701", DeckType.LIGHTHOUSE)
+    original = RadioDriver.parse_uri(info.uri)
+    paced = RadioDriver.parse_uri(info.for_swarm().uri)
+    assert paced[:-1] == original[:-1]
+    assert paced[-1] == 100
+    assert RadioDriver.parse_uri(info.uri)[-1] is None
+    custom = CflibDroneInfo(f"{info.uri}?rate_limit=70", DeckType.LIGHTHOUSE)
+    assert RadioDriver.parse_uri(custom.for_swarm().uri)[-1] == 70
+
+
+def test_swarm_connection_rolls_back_only_new_members() -> None:
+    """Keep an existing link alive when a later swarm connection times out.
+
+    Args:
+        None.
+
+    Returns:
+        None.
+
+    Raises:
+        AssertionError: If an unrelated link closes or a partial group remains.
+    """
+    factory = FakeFactory("existing", "first", "second")
+    with SwarmSDK(factory) as sdk:
+        existing, first, second = sdk.scan()
+        sdk.connect(existing)
+        with (
+            patch.object(FakeController, "connect", side_effect=[None, TimeoutError()]),
+            pytest.raises(TimeoutError),
+        ):
+            sdk.connect_swarm([first, second])
+        assert factory.controllers["existing"].connected
+        assert factory.controllers["first"].calls == ["disconnect"]
+        sdk.connect_swarm([first, second])
+
+
+def test_swarm_blocks_stale_motion_but_still_lands() -> None:
+    """Refuse the entire move when one member stops receiving telemetry.
+
+    Args:
+        None.
+
+    Returns:
+        None.
+
+    Raises:
+        AssertionError: If any drone moves or landing is skipped.
+    """
+    first, second = FakeController(), FakeController()
+    swarm = make_swarm(first, second)
+    swarm.prepare()
+    swarm.takeoff(0.5)
+    swarm.wait()
+    stale = second.get_readings()
+    stale.timestamp -= 5.0
+    with patch.object(second, "get_readings", return_value=stale):
+        with pytest.raises(RuntimeError, match="d2: stale telemetry"):
+            swarm.rotate({"d1": 90.0, "d2": 90.0})
+        swarm.land()
+        swarm.wait()
+    for controller in (first, second):
+        assert "rotate" not in controller.calls
+        assert "land" in controller.calls
+
+
+def test_swarm_stop_reaches_other_members_after_failure() -> None:
+    """Attempt a hold on the second drone even if the first link fails.
+
+    Args:
+        None.
+
+    Returns:
+        None.
+
+    Raises:
+        AssertionError: If the error is swallowed or the second drone is skipped.
+    """
+    first, second = FakeController(fail_on="stop"), FakeController()
+    swarm = make_swarm(first, second)
+    with pytest.raises(RuntimeError, match="stop failed"):
+        swarm.stop()
+    assert "stop" in second.calls
