@@ -1,16 +1,33 @@
-# Bitcraze Crazyflie Drone Control SDK
+<!-- Drone photo: Bitcraze, https://www.bitcraze.io/images/crazyflie2-1brushless/brushless_585px.jpg -->
+<h1 align="center">
+  <img src="assets/readme-banner.png" alt="Bitcraze SDK — Python flight control for Crazyflie drones" width="100%">
+</h1>
 
-Fly a single Bitcraze Crazyflie or coordinate a swarm from Python. Use the same API to
-send flight commands and monitor telemetry on real drones or test with simulated drones.
+<p align="center">
+  <a href="#download"><b>Download</b></a>
+  &nbsp;·&nbsp;
+  <a href="#build"><b>Build</b></a>
+</p>
 
-## Download and build
+<p align="center">
+  Fly one Crazyflie or coordinate a swarm in Python, on real or simulated drones.
+</p>
 
-Install [Git](https://git-scm.com/downloads) and [uv](https://docs.astral.sh/uv/getting-started/installation/).
-The SDK requires Python 3.14 or newer. `uv` can download a compatible Python version for you.
+## Download
+
+Clone the repository with [Git](https://git-scm.com/downloads):
 
 ```sh
 git clone https://github.com/p-pawe-l/sdk-bitcraze-drone-control.git
 cd sdk-bitcraze-drone-control
+```
+
+## Build
+
+Install [uv](https://docs.astral.sh/uv/getting-started/installation/), then run the following
+commands from the project directory. `uv` can download Python 3.14 or newer if needed.
+
+```sh
 uv sync --locked
 uv build --wheel
 ```
