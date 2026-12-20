@@ -1,4 +1,4 @@
-"""Run with one Lighthouse drone: uv run python experiments/lighthouse_back_and_forth.py."""
+"""Run with one Lighthouse drone: uv run python examples/demo_lighthouse_back_and_forth.py."""
 
 import math
 import time
