@@ -1,13 +1,14 @@
+import cflib.crtp
+
 from sdk_bitcraze_drone_control.backend.Scanner import Scanner
+from sdk_bitcraze_drone_control.cflib_backend.CflibDroneInfo import CflibDroneInfo
 from sdk_bitcraze_drone_control.cflib_backend.DeckType import DeckType
 from sdk_bitcraze_drone_control.data_model.DroneInfo import DroneInfo
 
 
 class CflibScanner(Scanner):
-    def __init__(self): ...
+    """Finds drones over Crazyradio. Prototype: every drone is assumed to have a Flow deck."""
 
-    def scan(self) -> list[DroneInfo]: ...
-
-    def _read_decks(self, uri: str) -> set[str]: ...
-
-    def _deck_type(self, decks: set[str]) -> DeckType | None: ...
+    def scan(self) -> list[DroneInfo]:
+        cflib.crtp.init_drivers()
+        return [CflibDroneInfo(uri, DeckType.LIDAR) for uri, _ in cflib.crtp.scan_interfaces()]
