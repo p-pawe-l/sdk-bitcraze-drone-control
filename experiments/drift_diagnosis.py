@@ -46,6 +46,11 @@ JUMP = 0.25  # m between two readings: one such reading is taken as noise
 MIN_WALL = 0.3  # m, a closer wall lands
 MIN_CEILING = 0.4  # m, a closer ceiling lands
 MAX_DRIFT = 0.6  # m, more than this lands
+# --auto-trim: trim = tilt measured on the ground + this. Roll and pitch in degrees, the mean
+# of the five steady hovers of 2026-12-22 (they varied by about 0.2 and 0.5).
+GROUND_TO_TRIM = (0.4, 1.1)
+MAX_GROUND_TILT = 3.0  # deg, --auto-trim refuses to take off when the drone stands more tilted
+MAX_GROUND_CHANGE = 0.5  # deg, or when it was moved after the trim was measured
 MOTOR_NAMES = ["M1 front right", "M2 back right", "M3 back left", "M4 front left"]
 COLUMNS = [
     "time",  # s since the first motor packet
@@ -434,6 +439,28 @@ def append_csv(path: Path, columns: list[str], rows: list[list[object]], header:
         writer.writerows(rows)
 
 
+def ground_tilt(monitor: Monitor, seconds: float = 0.5) -> tuple[float, float]:
+    """Mean roll and pitch (deg) of the drone standing still."""
+    samples = []
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        monitor.check()
+        samples.append((monitor.values["stabilizer.roll"], monitor.values["stabilizer.pitch"]))
+        time.sleep(0.02)
+    roll, pitch = (sum(values) / len(values) for values in zip(*samples, strict=True))
+    return roll, pitch
+
+
+def trim_from_ground(tilt: tuple[float, float]) -> tuple[float, float]:
+    """The trim --auto-trim flies with; raises SystemExit when the drone stands crooked."""
+    if max(abs(angle) for angle in tilt) > MAX_GROUND_TILT:
+        raise SystemExit(
+            f"The drone stands crooked: roll {tilt[0]:+.1f}, pitch {tilt[1]:+.1f} deg."
+            " Put it down flat and try again"
+        )
+    return tilt[0] + GROUND_TO_TRIM[0], tilt[1] + GROUND_TO_TRIM[1]
+
+
 def make_parser(doc: str | None, max_hover: float, hover: float) -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=doc, formatter_class=argparse.RawTextHelpFormatter)
     parser.add_argument("uri", nargs="?", default="radio://0/80/2M")
@@ -449,6 +476,12 @@ def make_parser(doc: str | None, max_hover: float, hover: float) -> argparse.Arg
         choices=SIDES,
         default=[],
         help="sides whose sensor is broken: their readings are thrown away",
+    )
+    parser.add_argument(
+        "--auto-trim",
+        action=argparse.BooleanOptionalAction,
+        default=False,
+        help="trim from the tilt measured on the ground; --roll and --pitch still win",
     )
     parser.set_defaults(max_hover=max_hover)
     return parser
@@ -529,9 +562,19 @@ def run(
                 if need_walls:
                     raise SystemExit(f"No wall within {args.max_range} m: nothing to hold on to")
                 print("No wall in range: nothing measures the drift, only the hover time ends it")
+            if args.auto_trim:
+                tilt = ground_tilt(monitor)
+                print(f"On the ground: roll {tilt[0]:+.2f}, pitch {tilt[1]:+.2f} deg")
+                auto_roll, auto_pitch = trim_from_ground(tilt)
+                roll = auto_roll if args.roll is None else roll
+                pitch = auto_pitch if args.pitch is None else pitch
             print(f"Drone {drone}, trim: roll {roll:+.2f}, pitch {pitch:+.2f} deg")
             input(f"Battery {battery:.2f} V. Area clear? Enter = fly, Ctrl+C = cancel ")
             monitor.check()
+            if args.auto_trim:
+                now = ground_tilt(monitor)
+                if max(abs(a - b) for a, b in zip(now, tilt, strict=True)) > MAX_GROUND_CHANGE:
+                    raise SystemExit("The drone was moved after its trim was measured: try again")
             try:
                 cf.supervisor.send_arming_request(True)
                 time.sleep(1.0)
