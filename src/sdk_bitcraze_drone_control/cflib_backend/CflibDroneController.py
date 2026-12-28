@@ -6,8 +6,8 @@ from cflib.crazyflie import Crazyflie
 from cflib.crazyflie.log import LogConfig
 
 from sdk_bitcraze_drone_control.backend.DroneController import DroneController
+from sdk_bitcraze_drone_control.cflib_backend.CflibConnection import CflibConnection
 from sdk_bitcraze_drone_control.cflib_backend.CflibDroneInfo import CflibDroneInfo
-from sdk_bitcraze_drone_control.cflib_backend.CflibSession import CflibSession
 from sdk_bitcraze_drone_control.data_model.Position import Position
 from sdk_bitcraze_drone_control.data_model.SensorReadings import SensorReadings
 
@@ -27,12 +27,12 @@ class CflibDroneController(DroneController, ABC):
     Flight commands block until the move is done (Drone runs them in a thread).
     """
 
-    def __init__(self, info: CflibDroneInfo, session: CflibSession) -> None:
-        """Take over an open session with the drone.
+    def __init__(self, info: CflibDroneInfo, connection: CflibConnection) -> None:
+        """Take over an open connection with the drone.
 
         Args:
             info: Address of the drone.
-            session: Open link; disconnect() closes it.
+            connection: Open link; disconnect() closes it.
 
         Returns:
             None.
@@ -41,7 +41,7 @@ class CflibDroneController(DroneController, ABC):
             None.
         """
         self._info = info
-        self._session = session
+        self._connection = connection
         self._log: LogConfig | None = None  # cflib variable logging config
         self._values: dict[str, float] = {}  # latest value of every logged variable
         self._values_time: float | None = None  # when the latest packet arrived
@@ -56,14 +56,14 @@ class CflibDroneController(DroneController, ABC):
             None.
 
         Returns:
-            The Crazyflie behind the session.
+            The Crazyflie behind the connection.
 
         Raises:
-            ConnectionError: If the session is closed or the link is lost.
+            ConnectionError: If the connection is closed or the link is lost.
         """
-        if not self._session.is_open():
+        if not self._connection.is_open():
             raise ConnectionError(f"{self._info.id}: not connected")
-        return self._session.cf
+        return self._connection.cf
 
     def start(self, timeout: float) -> None:
         """Start telemetry and wait until the drone sends the first readings.
@@ -75,7 +75,7 @@ class CflibDroneController(DroneController, ABC):
             None.
 
         Raises:
-            ConnectionError: If the session is not open.
+            ConnectionError: If the connection is not open.
             TimeoutError: If no packet arrives in time.
         """
         self._log = LogConfig(name="state", period_in_ms=LOG_PERIOD_MS)
@@ -89,7 +89,7 @@ class CflibDroneController(DroneController, ABC):
             raise TimeoutError(f"{self._info.id}: no sensor data within {timeout} s")
 
     def disconnect(self) -> None:
-        """Stop telemetry, disarm the motors and close the session.
+        """Stop telemetry, disarm the motors and close the connection.
 
         Args:
             None.
@@ -103,9 +103,9 @@ class CflibDroneController(DroneController, ABC):
         if self._log is not None:
             self._log.stop()
             self._log = None
-        if self._session.is_open():
-            self._session.cf.supervisor.send_arming_request(False)
-        self._session.close()
+        if self._connection.is_open():
+            self._connection.cf.supervisor.send_arming_request(False)
+        self._connection.close()
 
     def is_connected(self) -> bool:
         """Check whether commands can reach the drone.
@@ -114,12 +114,12 @@ class CflibDroneController(DroneController, ABC):
             None.
 
         Returns:
-            True while the session is open.
+            True while the connection is open.
 
         Raises:
             None.
         """
-        return self._session.is_open()
+        return self._connection.is_open()
 
     def prepare(self) -> bool:
         """Arms the drone: the Crazyflie 2.1 Brushless does not spin its motors otherwise."""

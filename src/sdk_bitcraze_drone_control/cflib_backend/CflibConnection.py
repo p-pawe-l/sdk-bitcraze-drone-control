@@ -10,10 +10,10 @@ DECK_PARAMETERS = {
 }
 
 
-class CflibSession:
+class CflibConnection:
     """One radio or USB link to one drone, and what the drone has on board.
 
-    A session knows nothing about flying: controllers send their commands through `cf`.
+    A connection knows nothing about flying: controllers send their commands through `cf`.
     """
 
     def __init__(self, uri: str) -> None:

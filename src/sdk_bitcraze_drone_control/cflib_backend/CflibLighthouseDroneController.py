@@ -5,9 +5,9 @@ from collections.abc import Mapping
 
 from cflib.crazyflie.high_level_commander import HighLevelCommander
 
+from sdk_bitcraze_drone_control.cflib_backend.CflibConnection import CflibConnection
 from sdk_bitcraze_drone_control.cflib_backend.CflibDroneController import CflibDroneController
 from sdk_bitcraze_drone_control.cflib_backend.CflibDroneInfo import CflibDroneInfo
-from sdk_bitcraze_drone_control.cflib_backend.CflibSession import CflibSession
 from sdk_bitcraze_drone_control.cflib_backend.configs.LighthouseConfig import LighthouseConfig
 from sdk_bitcraze_drone_control.cflib_backend.DeckType import DeckType
 from sdk_bitcraze_drone_control.cflib_backend.exceptions.BatteryLevelError import BatteryLevelError
@@ -31,14 +31,14 @@ class CflibLighthouseDroneController(CflibDroneController):
     def __init__(
         self,
         info: CflibDroneInfo,
-        session: CflibSession,
+        connection: CflibConnection,
         config: LighthouseConfig | None = None,
     ) -> None:
-        """Create a grounded Lighthouse controller on an open session.
+        """Create a grounded Lighthouse controller on an open connection.
 
         Args:
             info: Address of the drone.
-            session: Open link; disconnect() closes it.
+            connection: Open link; disconnect() closes it.
             config: Speeds, command timing and battery limit; the defaults when omitted.
 
         Returns:
@@ -47,7 +47,7 @@ class CflibLighthouseDroneController(CflibDroneController):
         Raises:
             None.
         """
-        super().__init__(info, session)
+        super().__init__(info, connection)
         self._config = config or LighthouseConfig()
         self._target_yaw_deg: float | None = None
         self._command_wait = FlightCommandWait(info.id)
@@ -139,7 +139,7 @@ class CflibLighthouseDroneController(CflibDroneController):
         Raises:
             NoLighthouseDeckException: If the deck was not detected.
         """
-        if DeckType.LIGHTHOUSE not in self._session.decks():
+        if DeckType.LIGHTHOUSE not in self._connection.decks():
             raise NoLighthouseDeckException(self._info.id)
 
     def _check_battery(self) -> None:
