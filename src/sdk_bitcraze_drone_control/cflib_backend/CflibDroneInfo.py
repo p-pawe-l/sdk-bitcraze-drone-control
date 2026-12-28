@@ -1,13 +1,11 @@
 from dataclasses import dataclass
 
-from sdk_bitcraze_drone_control.cflib_backend.DeckType import DeckType
 from sdk_bitcraze_drone_control.data_model.DroneInfo import DroneInfo
 
 
 @dataclass
 class CflibDroneInfo(DroneInfo):
     uri: str
-    deck_type: DeckType
 
     @property
     def id(self) -> str:

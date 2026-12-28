@@ -4,10 +4,10 @@ from abc import ABC
 
 from cflib.crazyflie import Crazyflie
 from cflib.crazyflie.log import LogConfig
-from cflib.crazyflie.syncCrazyflie import SyncCrazyflie
 
 from sdk_bitcraze_drone_control.backend.DroneController import DroneController
 from sdk_bitcraze_drone_control.cflib_backend.CflibDroneInfo import CflibDroneInfo
+from sdk_bitcraze_drone_control.cflib_backend.CflibSession import CflibSession
 from sdk_bitcraze_drone_control.data_model.Position import Position
 from sdk_bitcraze_drone_control.data_model.SensorReadings import SensorReadings
 
@@ -22,14 +22,26 @@ STATE_VARIABLES = [
 
 
 class CflibDroneController(DroneController, ABC):
-    """Connection and readings shared by the cflib controllers.
+    """Telemetry and arming shared by the cflib controllers.
 
     Flight commands block until the move is done (Drone runs them in a thread).
     """
 
-    def __init__(self, info: CflibDroneInfo):
+    def __init__(self, info: CflibDroneInfo, session: CflibSession) -> None:
+        """Take over an open session with the drone.
+
+        Args:
+            info: Address of the drone.
+            session: Open link; disconnect() closes it.
+
+        Returns:
+            None.
+
+        Raises:
+            None.
+        """
         self._info = info
-        self._scf: SyncCrazyflie | None = None  # created in connect()
+        self._session = session
         self._log: LogConfig | None = None  # cflib variable logging config
         self._values: dict[str, float] = {}  # latest value of every logged variable
         self._values_time: float | None = None  # when the latest packet arrived
@@ -38,14 +50,34 @@ class CflibDroneController(DroneController, ABC):
 
     @property
     def _cf(self) -> Crazyflie:
-        if self._scf is None:
+        """Get the cflib interface of the connected drone.
+
+        Args:
+            None.
+
+        Returns:
+            The Crazyflie behind the session.
+
+        Raises:
+            ConnectionError: If the session is closed or the link is lost.
+        """
+        if not self._session.is_open():
             raise ConnectionError(f"{self._info.id}: not connected")
-        return self._scf.cf
+        return self._session.cf
 
-    def connect(self, timeout: float) -> None:
-        self._scf = SyncCrazyflie(self._info.uri, cf=Crazyflie(rw_cache="./cache"))
-        self._scf.open_link()
+    def start(self, timeout: float) -> None:
+        """Start telemetry and wait until the drone sends the first readings.
 
+        Args:
+            timeout: Seconds to wait for the first packet.
+
+        Returns:
+            None.
+
+        Raises:
+            ConnectionError: If the session is not open.
+            TimeoutError: If no packet arrives in time.
+        """
         self._log = LogConfig(name="state", period_in_ms=LOG_PERIOD_MS)
         for name in STATE_VARIABLES:
             self._log.add_variable(name, "float")
@@ -54,20 +86,40 @@ class CflibDroneController(DroneController, ABC):
         self._log.start()
 
         if not self._first_packet.wait(timeout):
-            self.disconnect()
             raise TimeoutError(f"{self._info.id}: no sensor data within {timeout} s")
 
     def disconnect(self) -> None:
+        """Stop telemetry, disarm the motors and close the session.
+
+        Args:
+            None.
+
+        Returns:
+            None.
+
+        Raises:
+            None.
+        """
         if self._log is not None:
             self._log.stop()
             self._log = None
-        if self._scf is not None:
-            self._cf.supervisor.send_arming_request(False)
-            self._scf.close_link()
-            self._scf = None
+        if self._session.is_open():
+            self._session.cf.supervisor.send_arming_request(False)
+        self._session.close()
 
     def is_connected(self) -> bool:
-        return self._scf is not None and self._scf.is_link_open()
+        """Check whether commands can reach the drone.
+
+        Args:
+            None.
+
+        Returns:
+            True while the session is open.
+
+        Raises:
+            None.
+        """
+        return self._session.is_open()
 
     def prepare(self) -> bool:
         """Arms the drone: the Crazyflie 2.1 Brushless does not spin its motors otherwise."""

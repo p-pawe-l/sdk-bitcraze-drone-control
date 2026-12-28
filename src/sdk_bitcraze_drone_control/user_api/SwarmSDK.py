@@ -22,9 +22,8 @@ class SwarmSDK:
     def connect(self, info: DroneInfo, timeout: float = DEFAULT_CONNECT_TIMEOUT) -> Drone:
         if any(drone.id == info.id for drone in self._drones):
             raise ValueError(f"Drone {info.id!r} is already connected")
-        controller = self._factory.create_controller(info)
         try:
-            controller.connect(timeout)
+            controller = self._factory.connect(info, timeout)
         except Exception as error:
             if self._logger is not None:
                 self._logger.log(info.id, "error", {"command": "connect", "message": str(error)})

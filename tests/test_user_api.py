@@ -103,13 +103,18 @@ class FakeFactory:
     def __init__(self, *ids: str):
         self.infos: list[DroneInfo] = [FakeInfo(drone_id) for drone_id in ids]
         self.controllers: dict[str, FakeController] = {}
+        self.connect_error: Exception | None = None
 
     def create_scanner(self) -> FakeScanner:
         return FakeScanner(self.infos)
 
-    def create_controller(self, info: DroneInfo) -> FakeController:
-        self.controllers[info.id] = FakeController()
-        return self.controllers[info.id]
+    def connect(self, info: DroneInfo, timeout: float) -> FakeController:
+        if self.connect_error is not None:
+            raise self.connect_error
+        controller = FakeController()
+        controller.connect(timeout)
+        self.controllers[info.id] = controller
+        return controller
 
 
 class ListLogger:
@@ -169,6 +174,32 @@ def test_sdk_refuses_to_connect_the_same_drone_twice():
 
     with pytest.raises(ValueError):
         sdk.connect(info)
+
+
+def test_failed_connection_is_logged_and_can_be_retried() -> None:
+    """Check that a factory error reaches the caller and the log, but keeps no drone.
+
+    Args:
+        None.
+
+    Returns:
+        None.
+
+    Raises:
+        AssertionError: If the error is not logged or the drone counts as connected.
+    """
+    factory = FakeFactory("d1")
+    logger = ListLogger()
+    sdk = SwarmSDK(factory, logger)
+    info = sdk.scan()[0]
+
+    factory.connect_error = RuntimeError("no deck")
+    with pytest.raises(RuntimeError, match="no deck"):
+        sdk.connect(info)
+    assert logger.events == [("d1", "error", {"command": "connect", "message": "no deck"})]
+
+    factory.connect_error = None
+    assert sdk.connect(info).id == "d1"
 
 
 def test_connect_swarm_needs_two_drones():

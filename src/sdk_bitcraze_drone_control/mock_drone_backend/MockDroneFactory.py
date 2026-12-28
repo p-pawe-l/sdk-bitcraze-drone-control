@@ -24,7 +24,36 @@ class MockDroneFactory(DroneFactory):
     def create_scanner(self) -> Scanner:
         return MockScanner(self._drones)
 
-    def create_controller(self, info: DroneInfo) -> DroneController:
+    def connect(self, info: DroneInfo, timeout: float) -> DroneController:
+        """Connect to a simulated drone.
+
+        Args:
+            info: Drone added with add_drone().
+            timeout: Seconds to wait for the simulated link.
+
+        Returns:
+            The connected controller.
+
+        Raises:
+            TypeError: If the info comes from another backend.
+            TimeoutError: If the simulated link is slower than the timeout.
+        """
+        controller = self.create_controller(info)
+        controller.connect(timeout)
+        return controller
+
+    def create_controller(self, info: DroneInfo) -> MockDroneController:
+        """Create a controller that is not connected yet.
+
+        Args:
+            info: Drone added with add_drone().
+
+        Returns:
+            The disconnected controller.
+
+        Raises:
+            TypeError: If the info comes from another backend.
+        """
         if not isinstance(info, MockDroneInfo):
             raise TypeError("MockDroneFactory requires MockDroneInfo")
         return MockDroneController(

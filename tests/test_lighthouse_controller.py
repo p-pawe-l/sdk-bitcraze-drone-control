@@ -18,6 +18,26 @@ from sdk_bitcraze_drone_control.cflib_backend.exceptions.NoLighthouseDeckExcepti
 from sdk_bitcraze_drone_control.data_model.Position import Position
 from sdk_bitcraze_drone_control.data_model.SensorReadings import SensorReadings
 
+INFO = CflibDroneInfo("radio://0/80/2M")
+
+
+def make_session() -> Mock:
+    """Create an open session with a Lighthouse drone, without radio hardware.
+
+    Args:
+        None.
+
+    Returns:
+        A session mock whose `cf` accepts any command.
+
+    Raises:
+        None.
+    """
+    session = Mock()
+    session.is_open.return_value = True
+    session.decks.return_value = {DeckType.LIGHTHOUSE}
+    return session
+
 
 def test_lighthouse_flight_preserves_heading_and_holds_on_stop() -> None:
     """Check heading and trajectory timing through a flight without radio hardware.
@@ -31,12 +51,12 @@ def test_lighthouse_flight_preserves_heading_and_holds_on_stop() -> None:
     Raises:
         AssertionError: If the hold or the next trajectory uses the wrong position.
     """
-    info = CflibDroneInfo("radio://0/80/2M", DeckType.LIGHTHOUSE)
-    controller = CflibLighthouseDroneController(info, LighthouseConfig(flight_speed_m_s=0.5))
-    link = Mock()
-    controller._scf = link
+    session = make_session()
+    controller = CflibLighthouseDroneController(
+        INFO, session, LighthouseConfig(flight_speed_m_s=0.5)
+    )
     commander = create_autospec(HighLevelCommander, instance=True)
-    link.cf.high_level_commander = commander
+    session.cf.high_level_commander = commander
     readings = SensorReadings(0.0, Position(0.0, -1.0, 0.0), 170.0, 4.0, {})
 
     with (
@@ -91,16 +111,14 @@ def test_only_lazy_init_changes_the_firmware() -> None:
     Raises:
         AssertionError: If the wrong values are sent or prepare() sends any.
     """
-    controller = CflibLighthouseDroneController(
-        CflibDroneInfo("radio://0/80/2M", DeckType.LIGHTHOUSE)
-    )
+    session = make_session()
+    controller = CflibLighthouseDroneController(INFO, session)
+    session.is_open.return_value = False
     with pytest.raises(ConnectionError):
         controller.lazy_init()
 
-    link = Mock()
-    controller._scf = link
-    set_value = link.cf.param.set_value
-    link.cf.param.get_value.return_value = "1"
+    session.is_open.return_value = True
+    set_value = session.cf.param.set_value
     controller.lazy_init()
     assert set_value.mock_calls == [call("lighthouse.method", 0)]
 
@@ -130,15 +148,13 @@ def test_prepare_arms_only_with_enough_battery() -> None:
     Raises:
         AssertionError: If a drone with a low battery is armed or a charged one refused.
     """
-    controller = CflibLighthouseDroneController(
-        CflibDroneInfo("radio://0/80/2M", DeckType.LIGHTHOUSE)
-    )
+    session = make_session()
+    controller = CflibLighthouseDroneController(INFO, session)
+    session.is_open.return_value = False
     assert not controller.prepare()
 
-    link = Mock()
-    controller._scf = link
-    link.cf.param.get_value.return_value = "1"
-    arm = link.cf.supervisor.send_arming_request
+    session.is_open.return_value = True
+    arm = session.cf.supervisor.send_arming_request
     readings = SensorReadings(0.0, Position(0.0, 0.0, 0.0), 0.0, 3.52, {})
     with (
         patch("sdk_bitcraze_drone_control.cflib_backend.CflibDroneController.time.sleep"),
@@ -176,7 +192,7 @@ def test_config_rejects_unusable_speeds(speed: float) -> None:
 
 
 def test_prepare_does_not_arm_without_the_lighthouse_deck() -> None:
-    """Check that prepare() reads the firmware's deck flag before arming.
+    """Check that prepare() looks for the deck before arming.
 
     Args:
         None.
@@ -187,17 +203,13 @@ def test_prepare_does_not_arm_without_the_lighthouse_deck() -> None:
     Raises:
         AssertionError: If a drone without the deck is armed.
     """
-    controller = CflibLighthouseDroneController(
-        CflibDroneInfo("radio://0/80/2M", DeckType.LIGHTHOUSE)
-    )
-    link = Mock()
-    controller._scf = link
-    link.cf.param.get_value.return_value = "0"
+    session = make_session()
+    controller = CflibLighthouseDroneController(INFO, session)
+    session.decks.return_value = {DeckType.LIDAR}
 
     with pytest.raises(NoLighthouseDeckException, match="ch80: .* mount the Lighthouse"):
         controller.prepare()
-    link.cf.param.get_value.assert_called_once_with("deck.bcLighthouse4")
-    link.cf.supervisor.send_arming_request.assert_not_called()
+    session.cf.supervisor.send_arming_request.assert_not_called()
 
 
 def test_lazy_init_skips_parameters_the_firmware_does_not_have(
@@ -214,17 +226,14 @@ def test_lazy_init_skips_parameters_the_firmware_does_not_have(
     Raises:
         AssertionError: If an unknown name is sent, unreported or stops the rest.
     """
-    controller = CflibLighthouseDroneController(
-        CflibDroneInfo("radio://0/80/2M", DeckType.LIGHTHOUSE)
-    )
-    link = Mock()
-    controller._scf = link
-    link.cf.param.toc = Toc()
-    link.cf.param.toc.toc = {"lighthouse": {"method": Mock()}}
+    session = make_session()
+    controller = CflibLighthouseDroneController(INFO, session)
+    session.cf.param.toc = Toc()
+    session.cf.param.toc.toc = {"lighthouse": {"method": Mock()}}
 
     controller.lazy_init({"lighthouse.metod": 1, "nodot": 2, "lighthouse.method": 0})
 
-    assert link.cf.param.set_value.mock_calls == [call("lighthouse.method", 0)]
+    assert session.cf.param.set_value.mock_calls == [call("lighthouse.method", 0)]
     assert caplog.messages == [
         "ch80: dropped parameter = lighthouse.metod: no such firmware parameter",
         "ch80: dropped parameter = nodot: no such firmware parameter",

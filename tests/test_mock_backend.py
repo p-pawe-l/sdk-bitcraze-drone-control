@@ -29,9 +29,8 @@ def coords(position: Position) -> tuple[float, float, float]:
 
 def ready_drone(factory: MockDroneFactory, battery_v: float = 4.1) -> MockDroneController:
     info = factory.add_drone("d1", Position(0.0, 0.0, 0.0), battery_v)
-    controller = factory.create_controller(info)
+    controller = factory.connect(info, timeout=1.0)
     assert isinstance(controller, MockDroneController)
-    controller.connect(timeout=1.0)
     return controller
 
 
@@ -70,7 +69,7 @@ def test_drone_ids_must_be_unique(factory):
 
 def test_factory_rejects_foreign_drone_info(factory):
     with pytest.raises(TypeError):
-        factory.create_controller(object())  # type: ignore[arg-type]
+        factory.connect(object(), timeout=1.0)  # type: ignore[arg-type]
 
 
 def test_connect_and_disconnect(factory):

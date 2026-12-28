@@ -2,6 +2,7 @@ from cflib.positioning.motion_commander import MotionCommander
 
 from sdk_bitcraze_drone_control.cflib_backend.CflibDroneController import CflibDroneController
 from sdk_bitcraze_drone_control.cflib_backend.CflibDroneInfo import CflibDroneInfo
+from sdk_bitcraze_drone_control.cflib_backend.CflibSession import CflibSession
 from sdk_bitcraze_drone_control.data_model.Position import Position
 
 VELOCITY = 0.3  # m/s, kept low for the first flights
@@ -15,12 +16,24 @@ class CflibLidarDroneController(CflibDroneController):
     position axes (x forward, y left).
     """
 
-    def __init__(self, info: CflibDroneInfo):
-        super().__init__(info)
+    def __init__(self, info: CflibDroneInfo, session: CflibSession) -> None:
+        """Create a grounded controller on an open session.
+
+        Args:
+            info: Address of the drone.
+            session: Open link; disconnect() closes it.
+
+        Returns:
+            None.
+
+        Raises:
+            None.
+        """
+        super().__init__(info, session)
         self._mc: MotionCommander | None = None  # created at takeoff
 
     def takeoff(self, height: float) -> None:
-        self._mc = MotionCommander(self._scf, default_height=height)
+        self._mc = MotionCommander(self._cf, default_height=height)
         self._mc.take_off(height, VELOCITY)  # blocks until the height is reached
 
     def goto(self, position: Position) -> None:
