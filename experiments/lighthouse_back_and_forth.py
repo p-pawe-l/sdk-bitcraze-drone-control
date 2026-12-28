@@ -29,6 +29,7 @@ def main() -> None:
         if len(drones) != 1:
             raise SystemExit(f"Expected one Lighthouse drone, found {len(drones)}")
         drone = sdk.connect(drones[0])
+        drone._ctrl.lazy_init()
         if not drone.prepare():
             raise SystemExit("Preflight check failed")
 
