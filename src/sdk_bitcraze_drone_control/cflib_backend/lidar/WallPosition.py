@@ -11,11 +11,17 @@ its left. Both walls give the same coordinate, so when both are in range their a
 is more precise, and when they disagree something stands between the drone and one of
 them, or the drone is turned.
 
-At the start the drone stands still on the ground, and its position must be certain:
-every axis needs a wall, both walls of an axis must agree, and a wall counts only when
-it was seen in at least half of the packets. In flight the position follows the drone
-packet by packet: a single sudden jump of one reading is taken as noise, and when the
-two walls disagree, the one closer to the previous position wins.
+The reference is taken while the drone hovers right after the takeoff, because on the
+ground the sensors see the floor. Its position must be certain: every axis needs a
+wall, both walls of an axis must agree, and a wall counts only when it was seen in at
+least half of the packets. The room's size is used only for that start position.
+
+In flight each wall seen at the reference tells how far the drone moved since then:
+further from the wall behind means forward, closer to the wall ahead means forward too.
+So a room measured a little wrong only shifts the start, it never makes the position
+jump. A single sudden jump of one reading is taken as noise, and when the two walls
+disagree, the one closer to the previous position wins. Every axis is read on its own,
+and it reports when the walls it is measured from change: the position may jump then.
 
 The sensors sit SENSOR_OFFSET_METRES from the drone's centre; that offset has not been
 measured yet.
@@ -23,7 +29,7 @@ measured yet.
 
 from typing import NamedTuple
 
-from sdk_bitcraze_drone_control.cflib_backend.Room import Room
+from sdk_bitcraze_drone_control.cflib_backend.lidar.Room import Room
 
 SIDES = ("front", "back", "left", "right")
 MILLIMETRES_PER_METRE = 1000
@@ -41,6 +47,11 @@ class Axis(NamedTuple):
     side_facing_origin: str
     side_facing_far_wall: str
     room_size: float
+
+
+class AxisReading(NamedTuple):
+    position: float | None
+    walls_changed: bool
 
 
 def wall_distance(ranges_packet: RangesPacket, side: str) -> float | None:
@@ -70,39 +81,63 @@ class WallPosition:
         self._y_axis = Axis("y", "right", "left", room.width)
         self._filtered_walls: WallDistances = dict.fromkeys(SIDES)
         self._last_raw_walls: WallDistances = dict.fromkeys(SIDES)
-        self._last_position: tuple[float, float] | None = None
+        self._last_position: dict[str, float | None] = {"x": None, "y": None}
+        self._sides_in_use: dict[str, tuple[str, ...]] = {"x": (), "y": ()}
+        self._reference_walls: WallDistances = dict.fromkeys(SIDES)
+        self._start_position = {"x": 0.0, "y": 0.0}
 
-    def find_start_position(self, ground_packets: list[RangesPacket]) -> tuple[float, float]:
-        if not ground_packets:
+    def take_reference(self, hover_packets: list[RangesPacket]) -> tuple[float, float]:
+        if not hover_packets:
             raise ValueError("no Multi-ranger readings provided")
-        walls = self._average_walls(ground_packets)
+        walls = self._average_walls(hover_packets)
         x = self._certain_position_on(self._x_axis, walls)
         y = self._certain_position_on(self._y_axis, walls)
-        self._filtered_walls = walls
+        self._reference_walls = walls
+        self._start_position = {"x": x, "y": y}
+        self._filtered_walls = dict(walls)
         self._last_raw_walls = dict(walls)
-        self._last_position = (x, y)
+        self._last_position = {"x": x, "y": y}
+        self._sides_in_use = {"x": (), "y": ()}
         return x, y
 
-    def update_position(self, ranges_packet: RangesPacket) -> tuple[float, float] | None:
+    def update_position(self, ranges_packet: RangesPacket) -> tuple[AxisReading, AxisReading]:
         self._filter_noise_jumps(ranges_packet)
-        previous_x, previous_y = self._last_position or (None, None)
-        x = self._likely_position_on(self._x_axis, previous_x)
-        y = self._likely_position_on(self._y_axis, previous_y)
-        if x is None or y is None:
+        return self._read_axis(self._x_axis), self._read_axis(self._y_axis)
+
+    def _read_axis(self, axis: Axis) -> AxisReading:
+        candidates = self._candidates_from_reference(axis)
+        sides, position = self._likely_position(candidates, self._last_position[axis.name])
+        walls_changed = sides != self._sides_in_use[axis.name]
+        self._sides_in_use[axis.name] = sides
+        if position is not None:
+            self._last_position[axis.name] = position
+        return AxisReading(position, walls_changed)
+
+    def _candidates_from_reference(self, axis: Axis) -> dict[str, float]:
+        start = self._start_position[axis.name]
+        candidates = {}
+        if (moved := self._moved_away_from(axis.side_facing_origin)) is not None:
+            candidates[axis.side_facing_origin] = start + moved
+        if (moved := self._moved_away_from(axis.side_facing_far_wall)) is not None:
+            candidates[axis.side_facing_far_wall] = start - moved
+        return candidates
+
+    def _moved_away_from(self, side: str) -> float | None:
+        reference, reading = self._reference_walls[side], self._filtered_walls[side]
+        if reference is None or reading is None:
             return None
-        self._last_position = (x, y)
-        return x, y
+        return reading - reference
 
     @staticmethod
-    def _average_walls(ground_packets: list[RangesPacket]) -> WallDistances:
+    def _average_walls(packets: list[RangesPacket]) -> WallDistances:
         averaged: WallDistances = {}
         for side in SIDES:
             distances = [
                 distance
-                for packet in ground_packets
+                for packet in packets
                 if (distance := wall_distance(packet, side)) is not None
             ]
-            seen_often_enough = len(distances) * 2 >= len(ground_packets)
+            seen_often_enough = len(distances) * 2 >= len(packets)
             averaged[side] = sum(distances) / len(distances) if seen_often_enough else None
         return averaged
 
@@ -128,17 +163,18 @@ class WallPosition:
             )
         return sum(candidates) / len(candidates)
 
-    def _likely_position_on(self, axis: Axis, previous_position: float | None) -> float | None:
-        candidates = self._candidate_positions(axis, self._filtered_walls)
+    @staticmethod
+    def _likely_position(
+        candidates: dict[str, float], previous_position: float | None
+    ) -> tuple[tuple[str, ...], float | None]:
         if not candidates:
-            return None
-        if len(candidates) == 1:
-            return candidates[0]
-        if walls_agree(*candidates):
-            return sum(candidates) / len(candidates)
+            return (), None
+        if len(candidates) == 1 or walls_agree(*candidates.values()):
+            return tuple(candidates), sum(candidates.values()) / len(candidates)
         if previous_position is None:
-            return None
-        return min(candidates, key=lambda candidate: abs(candidate - previous_position))
+            return (), None
+        closer_side = min(candidates, key=lambda side: abs(candidates[side] - previous_position))
+        return (closer_side,), candidates[closer_side]
 
     def _filter_noise_jumps(self, ranges_packet: RangesPacket) -> None:
         for side in SIDES:

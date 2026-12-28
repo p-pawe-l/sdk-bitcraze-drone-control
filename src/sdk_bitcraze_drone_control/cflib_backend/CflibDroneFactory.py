@@ -2,15 +2,15 @@ from sdk_bitcraze_drone_control.backend.DroneController import DroneController
 from sdk_bitcraze_drone_control.backend.DroneFactory import DroneFactory
 from sdk_bitcraze_drone_control.backend.Scanner import Scanner
 from sdk_bitcraze_drone_control.cflib_backend.CflibDroneInfo import CflibDroneInfo
-from sdk_bitcraze_drone_control.cflib_backend.CflibLidarDroneController import (
-    CflibLidarDroneController,
-)
 from sdk_bitcraze_drone_control.cflib_backend.CflibLighthouseDroneController import (
     CflibLighthouseDroneController,
 )
 from sdk_bitcraze_drone_control.cflib_backend.CflibScanner import CflibScanner
 from sdk_bitcraze_drone_control.cflib_backend.DeckType import DeckType
-from sdk_bitcraze_drone_control.cflib_backend.Room import Room
+from sdk_bitcraze_drone_control.cflib_backend.lidar.CflibLidarDroneController import (
+    CflibLidarDroneController,
+)
+from sdk_bitcraze_drone_control.cflib_backend.lidar.Room import Room
 from sdk_bitcraze_drone_control.data_model.DroneInfo import DroneInfo
 
 
