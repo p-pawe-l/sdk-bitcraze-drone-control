@@ -1,5 +1,5 @@
 import math
-from unittest.mock import Mock, create_autospec, patch
+from unittest.mock import Mock, call, create_autospec, patch
 
 import pytest
 from cflib.crazyflie.high_level_commander import HighLevelCommander
@@ -68,3 +68,58 @@ def test_lighthouse_flight_preserves_heading_and_holds_on_stop() -> None:
         commander.stop.assert_called_once_with()
         with pytest.raises(RuntimeError, match="not flying"):
             controller.stop()
+
+
+def test_lighthouse_firmware_is_configured_once_per_connection() -> None:
+    """Check that prepare() sets the firmware up before arming, and again after a reconnect.
+
+    Args:
+        None.
+
+    Returns:
+        None.
+
+    Raises:
+        AssertionError: If connecting changes the firmware or prepare() repeats the setup.
+    """
+    module = "sdk_bitcraze_drone_control.cflib_backend.CflibDroneController"
+    controller = CflibLighthouseDroneController(
+        CflibDroneInfo("radio://0/80/2M", DeckType.LIGHTHOUSE)
+    )
+    assert not controller.prepare()
+
+    with (
+        patch(f"{module}.SyncCrazyflie") as sync_crazyflie,
+        patch(f"{module}.Crazyflie"),
+        patch(f"{module}.LogConfig"),
+        patch(f"{module}.time.sleep"),
+        patch.object(controller._first_packet, "wait", return_value=True),
+    ):
+        cf = sync_crazyflie.return_value.cf
+        set_method = call.param.set_value("lighthouse.method", 0)
+        arm = call.supervisor.send_arming_request(True)
+
+        controller.connect(1.0)
+        cf.param.set_value.assert_not_called()
+
+        cf.reset_mock()
+        assert controller.prepare()
+        assert controller.prepare()
+        assert cf.mock_calls == [set_method, arm, arm]
+
+        controller.disconnect()
+        controller.connect(1.0)
+        cf.reset_mock()
+        assert controller.prepare()
+        assert cf.mock_calls == [set_method, arm]
+
+        controller.disconnect()
+        controller.connect(1.0)
+        cf.reset_mock()
+        controller.lazy_init({"lighthouse.method": 1, "stabilizer.estimator": 2})
+        assert controller.prepare()
+        assert cf.mock_calls == [
+            call.param.set_value("lighthouse.method", 1),
+            call.param.set_value("stabilizer.estimator", 2),
+            arm,
+        ]
