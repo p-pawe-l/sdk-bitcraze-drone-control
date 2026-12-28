@@ -4,6 +4,7 @@ from collections.abc import Mapping
 
 from cflib.crazyflie.high_level_commander import HighLevelCommander
 
+from sdk_bitcraze_drone_control.cflib_backend.BatteryLevelError import BatteryLevelError
 from sdk_bitcraze_drone_control.cflib_backend.CflibDroneController import CflibDroneController
 from sdk_bitcraze_drone_control.cflib_backend.CflibDroneInfo import CflibDroneInfo
 from sdk_bitcraze_drone_control.cflib_backend.FlightCommandWait import FlightCommandWait
@@ -24,7 +25,7 @@ class CflibLighthouseDroneController(CflibDroneController):
 
         Args:
             info: Radio address and deck information for the drone.
-            config: Speeds and command timing; the defaults when omitted.
+            config: Speeds, command timing and battery limit; the defaults when omitted.
 
         Returns:
             None.
@@ -54,7 +55,7 @@ class CflibLighthouseDroneController(CflibDroneController):
         super().connect(timeout)
 
     def set_config(self, config: LighthouseConfig) -> None:
-        """Change the speeds and command timing, starting with the next command.
+        """Change the speeds, command timing and battery limit from the next command on.
 
         Args:
             config: Replaces the whole current config.
@@ -86,6 +87,44 @@ class CflibLighthouseDroneController(CflibDroneController):
         """
         for key, value in values.items():
             self._cf.param.set_value(key, value)
+
+    def prepare(self) -> bool:
+        """Arm the motors if the battery is charged enough to fly.
+
+        Args:
+            None.
+
+        Returns:
+            True when arming was requested, False if the drone is disconnected.
+
+        Raises:
+            BatteryLevelError: If the battery is below the config's min_battery_v.
+            RuntimeError: If telemetry is unavailable.
+        """
+        if not self.is_connected():
+            return False
+        self._check_battery()
+        return super().prepare()
+
+    def _check_battery(self) -> None:
+        """Compare the latest battery voltage with the configured minimum.
+
+        Args:
+            None.
+
+        Returns:
+            None.
+
+        Raises:
+            BatteryLevelError: If the voltage is below the minimum.
+            RuntimeError: If telemetry is unavailable.
+        """
+        battery_v = self.get_readings().battery_v
+        if battery_v < self._config.min_battery_v:
+            raise BatteryLevelError(
+                f"{self._info.id}: battery level too low = {battery_v:.3f} V, "
+                f"should be at least = {self._config.min_battery_v:.3f} V"
+            )
 
     def disconnect(self) -> None:
         """Clear the flight target before closing the radio link.

@@ -4,6 +4,7 @@ from unittest.mock import Mock, call, create_autospec, patch
 import pytest
 from cflib.crazyflie.high_level_commander import HighLevelCommander
 
+from sdk_bitcraze_drone_control.cflib_backend.BatteryLevelError import BatteryLevelError
 from sdk_bitcraze_drone_control.cflib_backend.CflibDroneInfo import CflibDroneInfo
 from sdk_bitcraze_drone_control.cflib_backend.CflibLighthouseDroneController import (
     CflibLighthouseDroneController,
@@ -103,9 +104,52 @@ def test_only_lazy_init_changes_the_firmware() -> None:
     assert set_value.mock_calls == [call("lighthouse.method", 1), call("stabilizer.estimator", 2)]
 
     set_value.reset_mock()
-    with patch("sdk_bitcraze_drone_control.cflib_backend.CflibDroneController.time.sleep"):
+    readings = SensorReadings(0.0, Position(0.0, 0.0, 0.0), 0.0, 4.0, {})
+    with (
+        patch("sdk_bitcraze_drone_control.cflib_backend.CflibDroneController.time.sleep"),
+        patch.object(controller, "get_readings", return_value=readings),
+    ):
         assert controller.prepare()
     set_value.assert_not_called()
+
+
+def test_prepare_arms_only_with_enough_battery() -> None:
+    """Check the default and a configured battery limit, including the exact limit.
+
+    Args:
+        None.
+
+    Returns:
+        None.
+
+    Raises:
+        AssertionError: If a drone with a low battery is armed or a charged one refused.
+    """
+    controller = CflibLighthouseDroneController(
+        CflibDroneInfo("radio://0/80/2M", DeckType.LIGHTHOUSE)
+    )
+    assert not controller.prepare()
+
+    link = Mock()
+    controller._scf = link
+    arm = link.cf.supervisor.send_arming_request
+    readings = SensorReadings(0.0, Position(0.0, 0.0, 0.0), 0.0, 3.52, {})
+    with (
+        patch("sdk_bitcraze_drone_control.cflib_backend.CflibDroneController.time.sleep"),
+        patch.object(controller, "get_readings", return_value=readings),
+    ):
+        with pytest.raises(BatteryLevelError, match=r"ch80: .* = 3\.520 V, .* = 3\.600 V"):
+            controller.prepare()
+        arm.assert_not_called()
+
+        readings.battery_v = 3.6
+        assert controller.prepare()
+        arm.assert_called_once_with(True)
+
+        controller.set_config(LighthouseConfig(min_battery_v=3.8))
+        with pytest.raises(BatteryLevelError):
+            controller.prepare()
+        arm.assert_called_once()
 
 
 @pytest.mark.parametrize("speed", [0.0, -0.3, math.nan, math.inf])
