@@ -1,3 +1,4 @@
+import logging
 import math
 import threading
 from collections.abc import Mapping
@@ -13,6 +14,8 @@ from sdk_bitcraze_drone_control.cflib_backend.exceptions.NoLighthouseDeckExcepti
 )
 from sdk_bitcraze_drone_control.cflib_backend.FlightCommandWait import FlightCommandWait
 from sdk_bitcraze_drone_control.data_model.Position import Position
+
+logger = logging.getLogger(__name__)
 
 LIGHTHOUSE_DECK_PARAMETER = "deck.bcLighthouse4"
 LIGHTHOUSE_CROSSING_BEAMS_METHOD: int = 0
@@ -76,7 +79,8 @@ class CflibLighthouseDroneController(CflibDroneController):
         """Set firmware parameters on the connected drone.
 
         Nothing calls this automatically: call it after every connect(), before prepare().
-        The given values replace the defaults, they are not merged.
+        The given values replace the defaults, they are not merged. Parameters the
+        firmware does not have are skipped with a warning.
 
         Args:
             values: Firmware values by full parameter name, such as "lighthouse.method".
@@ -86,11 +90,30 @@ class CflibLighthouseDroneController(CflibDroneController):
 
         Raises:
             ConnectionError: If the drone is disconnected.
-            KeyError: If the firmware lacks one of the parameters.
-            AttributeError: If the firmware marks one of them as read-only.
+            AttributeError: If the firmware marks one of the parameters as read-only.
         """
         for key, value in values.items():
+            if not self._has_firmware_parameter(key):
+                logger.warning(
+                    "%s: dropped parameter = %s: no such firmware parameter", self._info.id, key
+                )
+                continue
             self._cf.param.set_value(key, value)
+
+    def _has_firmware_parameter(self, name: str) -> bool:
+        """Look a parameter up in the table the drone sent while connecting.
+
+        Args:
+            name: Full parameter name, such as "lighthouse.method".
+
+        Returns:
+            True if the firmware has the parameter.
+
+        Raises:
+            ConnectionError: If the drone is disconnected.
+        """
+        group, _, parameter = name.partition(".")
+        return self._cf.param.toc.get_element(group, parameter) is not None
 
     def prepare(self) -> bool:
         """Arm the motors if the Lighthouse deck is mounted and the battery is charged.

@@ -3,6 +3,7 @@ from unittest.mock import Mock, call, create_autospec, patch
 
 import pytest
 from cflib.crazyflie.high_level_commander import HighLevelCommander
+from cflib.crazyflie.toc import Toc
 
 from sdk_bitcraze_drone_control.cflib_backend.CflibDroneInfo import CflibDroneInfo
 from sdk_bitcraze_drone_control.cflib_backend.CflibLighthouseDroneController import (
@@ -197,3 +198,34 @@ def test_prepare_does_not_arm_without_the_lighthouse_deck() -> None:
         controller.prepare()
     link.cf.param.get_value.assert_called_once_with("deck.bcLighthouse4")
     link.cf.supervisor.send_arming_request.assert_not_called()
+
+
+def test_lazy_init_skips_parameters_the_firmware_does_not_have(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Check that unknown names are reported and the other values are still set.
+
+    Args:
+        caplog: Captures the warnings.
+
+    Returns:
+        None.
+
+    Raises:
+        AssertionError: If an unknown name is sent, unreported or stops the rest.
+    """
+    controller = CflibLighthouseDroneController(
+        CflibDroneInfo("radio://0/80/2M", DeckType.LIGHTHOUSE)
+    )
+    link = Mock()
+    controller._scf = link
+    link.cf.param.toc = Toc()
+    link.cf.param.toc.toc = {"lighthouse": {"method": Mock()}}
+
+    controller.lazy_init({"lighthouse.metod": 1, "nodot": 2, "lighthouse.method": 0})
+
+    assert link.cf.param.set_value.mock_calls == [call("lighthouse.method", 0)]
+    assert caplog.messages == [
+        "ch80: dropped parameter = lighthouse.metod: no such firmware parameter",
+        "ch80: dropped parameter = nodot: no such firmware parameter",
+    ]
