@@ -9,6 +9,7 @@ from sdk_bitcraze_drone_control.cflib_backend.CflibLighthouseDroneController imp
     CflibLighthouseDroneController,
 )
 from sdk_bitcraze_drone_control.cflib_backend.DeckType import DeckType
+from sdk_bitcraze_drone_control.cflib_backend.LighthouseConfig import LighthouseConfig
 from sdk_bitcraze_drone_control.data_model.Position import Position
 from sdk_bitcraze_drone_control.data_model.SensorReadings import SensorReadings
 
@@ -26,7 +27,7 @@ def test_lighthouse_flight_preserves_heading_and_holds_on_stop() -> None:
         AssertionError: If the hold or the next trajectory uses the wrong position.
     """
     info = CflibDroneInfo("radio://0/80/2M", DeckType.LIGHTHOUSE)
-    controller = CflibLighthouseDroneController(info)
+    controller = CflibLighthouseDroneController(info, LighthouseConfig(flight_speed_m_s=0.5))
     link = Mock()
     controller._scf = link
     commander = create_autospec(HighLevelCommander, instance=True)
@@ -62,9 +63,12 @@ def test_lighthouse_flight_preserves_heading_and_holds_on_stop() -> None:
     ):
         controller.goto(Position(1.0, -1.0, 0.5))
         commander.go_to.assert_called_with(1.0, -1.0, 0.5, yaw=math.pi / 4, duration_s=2.0)
+        controller.set_config(LighthouseConfig(flight_speed_m_s=0.25))
+        controller.goto(Position(1.0, -1.0, 0.5))
+        commander.go_to.assert_called_with(1.0, -1.0, 0.5, yaw=math.pi / 4, duration_s=4.0)
         controller.land()
-        commander.land.assert_called_once_with(0.0, 1.0, yaw=None)
-        wait.assert_called_with(1.5)
+        commander.land.assert_called_once_with(0.0, 2.0, yaw=None)
+        wait.assert_called_with(2.5)
         commander.stop.assert_called_once_with()
         with pytest.raises(RuntimeError, match="not flying"):
             controller.stop()
@@ -102,3 +106,20 @@ def test_only_lazy_init_changes_the_firmware() -> None:
     with patch("sdk_bitcraze_drone_control.cflib_backend.CflibDroneController.time.sleep"):
         assert controller.prepare()
     set_value.assert_not_called()
+
+
+@pytest.mark.parametrize("speed", [0.0, -0.3, math.nan, math.inf])
+def test_config_rejects_unusable_speeds(speed: float) -> None:
+    """Check that a bad speed fails before it can reach a trajectory.
+
+    Args:
+        speed: Speed no trajectory can be planned with.
+
+    Returns:
+        None.
+
+    Raises:
+        AssertionError: If the config accepts the speed.
+    """
+    with pytest.raises(ValueError, match="flight_speed_m_s"):
+        LighthouseConfig(flight_speed_m_s=speed)

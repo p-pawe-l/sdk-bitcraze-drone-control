@@ -7,13 +7,8 @@ from cflib.crazyflie.high_level_commander import HighLevelCommander
 from sdk_bitcraze_drone_control.cflib_backend.CflibDroneController import CflibDroneController
 from sdk_bitcraze_drone_control.cflib_backend.CflibDroneInfo import CflibDroneInfo
 from sdk_bitcraze_drone_control.cflib_backend.FlightCommandWait import FlightCommandWait
+from sdk_bitcraze_drone_control.cflib_backend.LighthouseConfig import LighthouseConfig
 from sdk_bitcraze_drone_control.data_model.Position import Position
-
-FLIGHT_SPEED_M_S = 0.5
-YAW_RATE_DEG_S = 45.0
-MIN_DURATION_S = 1.0
-STOP_DURATION_S = 1.0
-LANDING_MARGIN_S = 0.5
 
 LIGHTHOUSE_CROSSING_BEAMS_METHOD: int = 0
 DEFAULT_FIRMWARE_VALUES: Mapping[str, float] = {
@@ -24,11 +19,12 @@ DEFAULT_FIRMWARE_VALUES: Mapping[str, float] = {
 class CflibLighthouseDroneController(CflibDroneController):
     """Fly to absolute positions in the Lighthouse coordinate frame."""
 
-    def __init__(self, info: CflibDroneInfo) -> None:
+    def __init__(self, info: CflibDroneInfo, config: LighthouseConfig | None = None) -> None:
         """Create a disconnected Lighthouse controller.
 
         Args:
             info: Radio address and deck information for the drone.
+            config: Speeds and command timing; the defaults when omitted.
 
         Returns:
             None.
@@ -37,6 +33,7 @@ class CflibLighthouseDroneController(CflibDroneController):
             None.
         """
         super().__init__(info)
+        self._config = config or LighthouseConfig()  # read by every new command
         self._target_yaw_deg: float | None = None  # None while grounded
         self._command_wait = FlightCommandWait(info.id)
         self._command_lock = threading.Lock()
@@ -55,6 +52,20 @@ class CflibLighthouseDroneController(CflibDroneController):
         """
         self._first_packet.clear()
         super().connect(timeout)
+
+    def set_config(self, config: LighthouseConfig) -> None:
+        """Change the speeds and command timing, starting with the next command.
+
+        Args:
+            config: Replaces the whole current config.
+
+        Returns:
+            None.
+
+        Raises:
+            None.
+        """
+        self._config = config
 
     def lazy_init(self, values: Mapping[str, float] = DEFAULT_FIRMWARE_VALUES) -> None:
         """Set firmware parameters on the connected drone.
@@ -130,7 +141,10 @@ class CflibLighthouseDroneController(CflibDroneController):
         with self._command_lock:
             self._command_wait.begin_command()
             start = self.get_readings()
-            duration_s = max(MIN_DURATION_S, abs(height - start.position.z) / FLIGHT_SPEED_M_S)
+            duration_s = max(
+                self._config.min_duration_s,
+                abs(height - start.position.z) / self._config.flight_speed_m_s,
+            )
             self._commander.takeoff(height, duration_s, yaw=None)
             self._target_yaw_deg = start.yaw
         self._command_wait.wait(duration_s)
@@ -167,7 +181,9 @@ class CflibLighthouseDroneController(CflibDroneController):
             yaw_deg = self._require_flight()
             self._command_wait.begin_command()
             distance_m = self.get_position().distance_to(position)
-            duration_s = max(MIN_DURATION_S, distance_m / FLIGHT_SPEED_M_S)
+            duration_s = max(
+                self._config.min_duration_s, distance_m / self._config.flight_speed_m_s
+            )
             self._move(position, yaw_deg, duration_s)
         self._command_wait.wait(duration_s)
 
@@ -191,7 +207,9 @@ class CflibLighthouseDroneController(CflibDroneController):
             self._command_wait.begin_command()
             current = self.get_readings()
             turn_deg = math.remainder(yaw - current.yaw, 360.0)
-            duration_s = max(MIN_DURATION_S, abs(turn_deg) / YAW_RATE_DEG_S)
+            duration_s = max(
+                self._config.min_duration_s, abs(turn_deg) / self._config.yaw_rate_deg_s
+            )
             self._move(current.position, math.remainder(yaw, 360.0), duration_s)
         self._command_wait.wait(duration_s)
 
@@ -230,9 +248,11 @@ class CflibLighthouseDroneController(CflibDroneController):
         with self._command_lock:
             self._require_flight()
             self._command_wait.begin_landing()
-            duration_s = max(MIN_DURATION_S, self.get_position().z / FLIGHT_SPEED_M_S)
+            duration_s = max(
+                self._config.min_duration_s, self.get_position().z / self._config.flight_speed_m_s
+            )
             self._commander.land(0.0, duration_s, yaw=None)
-            self._command_wait.wait(duration_s + LANDING_MARGIN_S)
+            self._command_wait.wait(duration_s + self._config.landing_margin_s)
             self._commander.stop()
             self._target_yaw_deg = None
 
@@ -251,5 +271,5 @@ class CflibLighthouseDroneController(CflibDroneController):
         with self._command_lock:
             self._require_flight()
             current = self.get_readings()
-            self._move(current.position, current.yaw, STOP_DURATION_S)
+            self._move(current.position, current.yaw, self._config.stop_duration_s)
             self._command_wait.interrupt()
