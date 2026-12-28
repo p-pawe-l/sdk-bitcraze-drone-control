@@ -4,17 +4,17 @@ from collections.abc import Mapping
 
 from cflib.crazyflie.high_level_commander import HighLevelCommander
 
-from sdk_bitcraze_drone_control.cflib_backend.BatteryLevelError import BatteryLevelError
 from sdk_bitcraze_drone_control.cflib_backend.CflibDroneController import CflibDroneController
 from sdk_bitcraze_drone_control.cflib_backend.CflibDroneInfo import CflibDroneInfo
-from sdk_bitcraze_drone_control.cflib_backend.FlightCommandWait import FlightCommandWait
-from sdk_bitcraze_drone_control.cflib_backend.LighthouseConfig import LighthouseConfig
-from sdk_bitcraze_drone_control.cflib_backend.NoLighthouseDeckException import (
+from sdk_bitcraze_drone_control.cflib_backend.configs.LighthouseConfig import LighthouseConfig
+from sdk_bitcraze_drone_control.cflib_backend.exceptions.BatteryLevelError import BatteryLevelError
+from sdk_bitcraze_drone_control.cflib_backend.exceptions.NoLighthouseDeckException import (
     NoLighthouseDeckException,
 )
+from sdk_bitcraze_drone_control.cflib_backend.FlightCommandWait import FlightCommandWait
 from sdk_bitcraze_drone_control.data_model.Position import Position
 
-LIGHTHOUSE_DECK_PARAMETER = "deck.bcLighthouse4"  # 0 when the deck was not found at boot
+LIGHTHOUSE_DECK_PARAMETER = "deck.bcLighthouse4"
 LIGHTHOUSE_CROSSING_BEAMS_METHOD: int = 0
 DEFAULT_FIRMWARE_VALUES: Mapping[str, float] = {
     "lighthouse.method": LIGHTHOUSE_CROSSING_BEAMS_METHOD
@@ -38,8 +38,8 @@ class CflibLighthouseDroneController(CflibDroneController):
             None.
         """
         super().__init__(info)
-        self._config = config or LighthouseConfig()  # read by every new command
-        self._target_yaw_deg: float | None = None  # None while grounded
+        self._config = config or LighthouseConfig()
+        self._target_yaw_deg: float | None = None
         self._command_wait = FlightCommandWait(info.id)
         self._command_lock = threading.Lock()
 

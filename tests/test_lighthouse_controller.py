@@ -4,14 +4,14 @@ from unittest.mock import Mock, call, create_autospec, patch
 import pytest
 from cflib.crazyflie.high_level_commander import HighLevelCommander
 
-from sdk_bitcraze_drone_control.cflib_backend.BatteryLevelError import BatteryLevelError
 from sdk_bitcraze_drone_control.cflib_backend.CflibDroneInfo import CflibDroneInfo
 from sdk_bitcraze_drone_control.cflib_backend.CflibLighthouseDroneController import (
     CflibLighthouseDroneController,
 )
+from sdk_bitcraze_drone_control.cflib_backend.configs.LighthouseConfig import LighthouseConfig
 from sdk_bitcraze_drone_control.cflib_backend.DeckType import DeckType
-from sdk_bitcraze_drone_control.cflib_backend.LighthouseConfig import LighthouseConfig
-from sdk_bitcraze_drone_control.cflib_backend.NoLighthouseDeckException import (
+from sdk_bitcraze_drone_control.cflib_backend.exceptions.BatteryLevelError import BatteryLevelError
+from sdk_bitcraze_drone_control.cflib_backend.exceptions.NoLighthouseDeckException import (
     NoLighthouseDeckException,
 )
 from sdk_bitcraze_drone_control.data_model.Position import Position

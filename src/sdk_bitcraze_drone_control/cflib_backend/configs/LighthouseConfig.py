@@ -6,12 +6,12 @@ from dataclasses import dataclass, fields
 class LighthouseConfig:
     """How CflibLighthouseDroneController flies: speeds, command timing and battery limit."""
 
-    flight_speed_m_s: float = 0.3  # average over a move; the peak is about twice as high
-    yaw_rate_deg_s: float = 45.0  # average over a turn
-    min_duration_s: float = 1.0  # shortest takeoff, move, turn or landing
-    stop_duration_s: float = 1.0  # time to settle into the hold after stop()
-    landing_margin_s: float = 0.5  # extra wait after the descent before the motors stop
-    min_battery_v: float = 3.6  # prepare() refuses to arm below this
+    flight_speed_m_s: float = 0.3
+    yaw_rate_deg_s: float = 45.0
+    min_duration_s: float = 1.0
+    stop_duration_s: float = 1.0
+    landing_margin_s: float = 0.5
+    min_battery_v: float = 3.6
 
     def __post_init__(self) -> None:
         """Reject values no flight can use.
