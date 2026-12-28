@@ -9,8 +9,12 @@ from sdk_bitcraze_drone_control.cflib_backend.CflibDroneController import CflibD
 from sdk_bitcraze_drone_control.cflib_backend.CflibDroneInfo import CflibDroneInfo
 from sdk_bitcraze_drone_control.cflib_backend.FlightCommandWait import FlightCommandWait
 from sdk_bitcraze_drone_control.cflib_backend.LighthouseConfig import LighthouseConfig
+from sdk_bitcraze_drone_control.cflib_backend.NoLighthouseDeckException import (
+    NoLighthouseDeckException,
+)
 from sdk_bitcraze_drone_control.data_model.Position import Position
 
+LIGHTHOUSE_DECK_PARAMETER = "deck.bcLighthouse4"  # 0 when the deck was not found at boot
 LIGHTHOUSE_CROSSING_BEAMS_METHOD: int = 0
 DEFAULT_FIRMWARE_VALUES: Mapping[str, float] = {
     "lighthouse.method": LIGHTHOUSE_CROSSING_BEAMS_METHOD
@@ -89,7 +93,7 @@ class CflibLighthouseDroneController(CflibDroneController):
             self._cf.param.set_value(key, value)
 
     def prepare(self) -> bool:
-        """Arm the motors if the battery is charged enough to fly.
+        """Arm the motors if the Lighthouse deck is mounted and the battery is charged.
 
         Args:
             None.
@@ -98,13 +102,34 @@ class CflibLighthouseDroneController(CflibDroneController):
             True when arming was requested, False if the drone is disconnected.
 
         Raises:
+            NoLighthouseDeckException: If the firmware has not detected the deck.
             BatteryLevelError: If the battery is below the config's min_battery_v.
             RuntimeError: If telemetry is unavailable.
         """
         if not self.is_connected():
             return False
+        self._check_deck()
         self._check_battery()
         return super().prepare()
+
+    def _check_deck(self) -> None:
+        """Read from the firmware whether it detected the Lighthouse deck at boot.
+
+        Args:
+            None.
+
+        Returns:
+            None.
+
+        Raises:
+            NoLighthouseDeckException: If the deck was not detected.
+            KeyError: If the firmware does not know the Lighthouse deck.
+        """
+        if int(self._cf.param.get_value(LIGHTHOUSE_DECK_PARAMETER)) == 0:
+            raise NoLighthouseDeckException(
+                f"{self._info.id}: no Lighthouse deck detected, "
+                "mount the Lighthouse positioning deck and restart the drone"
+            )
 
     def _check_battery(self) -> None:
         """Compare the latest battery voltage with the configured minimum.
