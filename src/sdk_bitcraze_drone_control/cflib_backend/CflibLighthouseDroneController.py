@@ -38,7 +38,6 @@ class CflibLighthouseDroneController(CflibDroneController):
         """
         super().__init__(info)
         self._target_yaw_deg: float | None = None  # None while grounded
-        self._initialized = False  # True once lazy_init() ran on this connection
         self._command_wait = FlightCommandWait(info.id)
         self._command_lock = threading.Lock()
 
@@ -55,33 +54,13 @@ class CflibLighthouseDroneController(CflibDroneController):
             TimeoutError: If no telemetry arrives before the deadline.
         """
         self._first_packet.clear()
-        self._initialized = False  # the drone may have rebooted since the last link
         super().connect(timeout)
-
-    def prepare(self) -> bool:
-        """Arm the motors, running lazy_init() first if nobody has called it yet.
-
-        Args:
-            None.
-
-        Returns:
-            True when the drone is armed, False if it is disconnected.
-
-        Raises:
-            KeyError: If the firmware lacks one of the default parameters.
-            AttributeError: If the firmware marks one of them as read-only.
-        """
-        if not self.is_connected():
-            return False
-        if not self._initialized:
-            self.lazy_init()
-        return super().prepare()
 
     def lazy_init(self, values: Mapping[str, float] = DEFAULT_FIRMWARE_VALUES) -> None:
         """Set firmware parameters on the connected drone.
 
-        Call it between connect() and prepare() to use other values; prepare() then
-        leaves them alone. The given values replace the defaults, they are not merged.
+        Nothing calls this automatically: call it after every connect(), before prepare().
+        The given values replace the defaults, they are not merged.
 
         Args:
             values: Firmware values by full parameter name, such as "lighthouse.method".
@@ -96,7 +75,6 @@ class CflibLighthouseDroneController(CflibDroneController):
         """
         for key, value in values.items():
             self._cf.param.set_value(key, value)
-        self._initialized = True
 
     def disconnect(self) -> None:
         """Clear the flight target before closing the radio link.

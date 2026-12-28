@@ -70,8 +70,8 @@ def test_lighthouse_flight_preserves_heading_and_holds_on_stop() -> None:
             controller.stop()
 
 
-def test_lighthouse_firmware_is_configured_once_per_connection() -> None:
-    """Check that prepare() sets the firmware up before arming, and again after a reconnect.
+def test_only_lazy_init_changes_the_firmware() -> None:
+    """Check that lazy_init() sets its values and that prepare() leaves them alone.
 
     Args:
         None.
@@ -80,46 +80,25 @@ def test_lighthouse_firmware_is_configured_once_per_connection() -> None:
         None.
 
     Raises:
-        AssertionError: If connecting changes the firmware or prepare() repeats the setup.
+        AssertionError: If the wrong values are sent or prepare() sends any.
     """
-    module = "sdk_bitcraze_drone_control.cflib_backend.CflibDroneController"
     controller = CflibLighthouseDroneController(
         CflibDroneInfo("radio://0/80/2M", DeckType.LIGHTHOUSE)
     )
-    assert not controller.prepare()
+    with pytest.raises(ConnectionError):
+        controller.lazy_init()
 
-    with (
-        patch(f"{module}.SyncCrazyflie") as sync_crazyflie,
-        patch(f"{module}.Crazyflie"),
-        patch(f"{module}.LogConfig"),
-        patch(f"{module}.time.sleep"),
-        patch.object(controller._first_packet, "wait", return_value=True),
-    ):
-        cf = sync_crazyflie.return_value.cf
-        set_method = call.param.set_value("lighthouse.method", 0)
-        arm = call.supervisor.send_arming_request(True)
+    link = Mock()
+    controller._scf = link
+    set_value = link.cf.param.set_value
+    controller.lazy_init()
+    assert set_value.mock_calls == [call("lighthouse.method", 0)]
 
-        controller.connect(1.0)
-        cf.param.set_value.assert_not_called()
+    set_value.reset_mock()
+    controller.lazy_init({"lighthouse.method": 1, "stabilizer.estimator": 2})
+    assert set_value.mock_calls == [call("lighthouse.method", 1), call("stabilizer.estimator", 2)]
 
-        cf.reset_mock()
+    set_value.reset_mock()
+    with patch("sdk_bitcraze_drone_control.cflib_backend.CflibDroneController.time.sleep"):
         assert controller.prepare()
-        assert controller.prepare()
-        assert cf.mock_calls == [set_method, arm, arm]
-
-        controller.disconnect()
-        controller.connect(1.0)
-        cf.reset_mock()
-        assert controller.prepare()
-        assert cf.mock_calls == [set_method, arm]
-
-        controller.disconnect()
-        controller.connect(1.0)
-        cf.reset_mock()
-        controller.lazy_init({"lighthouse.method": 1, "stabilizer.estimator": 2})
-        assert controller.prepare()
-        assert cf.mock_calls == [
-            call.param.set_value("lighthouse.method", 1),
-            call.param.set_value("stabilizer.estimator", 2),
-            arm,
-        ]
+    set_value.assert_not_called()
