@@ -11,6 +11,9 @@ from sdk_bitcraze_drone_control.cflib_backend.CflibLighthouseDroneController imp
 )
 from sdk_bitcraze_drone_control.cflib_backend.DeckType import DeckType
 from sdk_bitcraze_drone_control.cflib_backend.LighthouseConfig import LighthouseConfig
+from sdk_bitcraze_drone_control.cflib_backend.NoLighthouseDeckException import (
+    NoLighthouseDeckException,
+)
 from sdk_bitcraze_drone_control.data_model.Position import Position
 from sdk_bitcraze_drone_control.data_model.SensorReadings import SensorReadings
 
@@ -96,6 +99,7 @@ def test_only_lazy_init_changes_the_firmware() -> None:
     link = Mock()
     controller._scf = link
     set_value = link.cf.param.set_value
+    link.cf.param.get_value.return_value = "1"
     controller.lazy_init()
     assert set_value.mock_calls == [call("lighthouse.method", 0)]
 
@@ -132,6 +136,7 @@ def test_prepare_arms_only_with_enough_battery() -> None:
 
     link = Mock()
     controller._scf = link
+    link.cf.param.get_value.return_value = "1"
     arm = link.cf.supervisor.send_arming_request
     readings = SensorReadings(0.0, Position(0.0, 0.0, 0.0), 0.0, 3.52, {})
     with (
@@ -167,3 +172,28 @@ def test_config_rejects_unusable_speeds(speed: float) -> None:
     """
     with pytest.raises(ValueError, match="flight_speed_m_s"):
         LighthouseConfig(flight_speed_m_s=speed)
+
+
+def test_prepare_does_not_arm_without_the_lighthouse_deck() -> None:
+    """Check that prepare() reads the firmware's deck flag before arming.
+
+    Args:
+        None.
+
+    Returns:
+        None.
+
+    Raises:
+        AssertionError: If a drone without the deck is armed.
+    """
+    controller = CflibLighthouseDroneController(
+        CflibDroneInfo("radio://0/80/2M", DeckType.LIGHTHOUSE)
+    )
+    link = Mock()
+    controller._scf = link
+    link.cf.param.get_value.return_value = "0"
+
+    with pytest.raises(NoLighthouseDeckException, match="ch80: .* mount the Lighthouse"):
+        controller.prepare()
+    link.cf.param.get_value.assert_called_once_with("deck.bcLighthouse4")
+    link.cf.supervisor.send_arming_request.assert_not_called()
