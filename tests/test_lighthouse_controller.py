@@ -12,8 +12,8 @@ from sdk_bitcraze_drone_control.cflib_backend.CflibLighthouseDroneController imp
 from sdk_bitcraze_drone_control.cflib_backend.configs.LighthouseConfig import LighthouseConfig
 from sdk_bitcraze_drone_control.cflib_backend.DeckType import DeckType
 from sdk_bitcraze_drone_control.cflib_backend.exceptions.BatteryLevelError import BatteryLevelError
-from sdk_bitcraze_drone_control.cflib_backend.exceptions.NoLighthouseDeckException import (
-    NoLighthouseDeckException,
+from sdk_bitcraze_drone_control.cflib_backend.exceptions.NoRequiredDeckException import (
+    NoRequiredDeckException,
 )
 from sdk_bitcraze_drone_control.data_model.Position import Position
 from sdk_bitcraze_drone_control.data_model.SensorReadings import SensorReadings
@@ -194,7 +194,10 @@ def test_prepare_does_not_arm_without_the_lighthouse_deck() -> None:
     controller._scf = link
     link.cf.param.get_value.return_value = "0"
 
-    with pytest.raises(NoLighthouseDeckException, match="ch80: .* mount the Lighthouse"):
+    with pytest.raises(
+        NoRequiredDeckException,
+        match=r"^The firmware has not detected the LIGHTHOUSE decks: deck\.bcLighthouse4$",
+    ):
         controller.prepare()
     link.cf.param.get_value.assert_called_once_with("deck.bcLighthouse4")
     link.cf.supervisor.send_arming_request.assert_not_called()

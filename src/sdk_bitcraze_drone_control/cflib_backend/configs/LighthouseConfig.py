@@ -4,7 +4,10 @@ from dataclasses import dataclass, fields
 
 @dataclass(frozen=True)
 class LighthouseConfig:
-    """How CflibLighthouseDroneController flies: speeds, command timing and battery limit."""
+    """How CflibLighthouseDroneController flies: speeds, command timing and battery limit.
+    This values are not yet tested on physical drones. Setting them as defaults requires
+    further refinement.
+    """
 
     flight_speed_m_s: float = 0.3
     yaw_rate_deg_s: float = 45.0

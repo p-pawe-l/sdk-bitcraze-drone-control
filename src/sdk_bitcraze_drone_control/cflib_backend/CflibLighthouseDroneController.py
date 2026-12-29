@@ -8,9 +8,10 @@ from cflib.crazyflie.high_level_commander import HighLevelCommander
 from sdk_bitcraze_drone_control.cflib_backend.CflibDroneController import CflibDroneController
 from sdk_bitcraze_drone_control.cflib_backend.CflibDroneInfo import CflibDroneInfo
 from sdk_bitcraze_drone_control.cflib_backend.configs.LighthouseConfig import LighthouseConfig
+from sdk_bitcraze_drone_control.cflib_backend.DeckType import DeckType
 from sdk_bitcraze_drone_control.cflib_backend.exceptions.BatteryLevelError import BatteryLevelError
-from sdk_bitcraze_drone_control.cflib_backend.exceptions.NoLighthouseDeckException import (
-    NoLighthouseDeckException,
+from sdk_bitcraze_drone_control.cflib_backend.exceptions.NoRequiredDeckException import (
+    NoRequiredDeckException,
 )
 from sdk_bitcraze_drone_control.cflib_backend.FlightCommandWait import FlightCommandWait
 from sdk_bitcraze_drone_control.data_model.Position import Position
@@ -149,10 +150,7 @@ class CflibLighthouseDroneController(CflibDroneController):
             KeyError: If the firmware does not know the Lighthouse deck.
         """
         if int(self._cf.param.get_value(LIGHTHOUSE_DECK_PARAMETER)) == 0:
-            raise NoLighthouseDeckException(
-                f"{self._info.id}: no Lighthouse deck detected, "
-                "mount the Lighthouse positioning deck and restart the drone"
-            )
+            raise NoRequiredDeckException(DeckType.LIGHTHOUSE, [LIGHTHOUSE_DECK_PARAMETER])
 
     def _check_battery(self) -> None:
         """Compare the latest battery voltage with the configured minimum.
