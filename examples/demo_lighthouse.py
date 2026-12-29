@@ -12,6 +12,7 @@ def main():
         print(drone_infos)
         drone = sdk.connect(drone_infos[0])
 
+        drone._ctrl.lazy_init()
         drone.prepare()
         drone.takeoff()
         time.sleep(2)
