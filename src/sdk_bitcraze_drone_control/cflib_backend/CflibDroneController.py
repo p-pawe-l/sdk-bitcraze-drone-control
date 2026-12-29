@@ -1,6 +1,9 @@
+import logging
 import threading
 import time
 from abc import ABC
+from collections.abc import Mapping
+from typing import ClassVar
 
 from cflib.crazyflie import Crazyflie
 from cflib.crazyflie.log import LogConfig
@@ -8,8 +11,14 @@ from cflib.crazyflie.syncCrazyflie import SyncCrazyflie
 
 from sdk_bitcraze_drone_control.backend.DroneController import DroneController
 from sdk_bitcraze_drone_control.cflib_backend.CflibDroneInfo import CflibDroneInfo
+from sdk_bitcraze_drone_control.cflib_backend.exceptions.BatteryLevelError import BatteryLevelError
+from sdk_bitcraze_drone_control.cflib_backend.exceptions.NoRequiredDeckException import (
+    NoRequiredDeckException,
+)
 from sdk_bitcraze_drone_control.data_model.Position import Position
 from sdk_bitcraze_drone_control.data_model.SensorReadings import SensorReadings
+
+logger = logging.getLogger(__name__)
 
 LOG_PERIOD_MS = 100
 STATE_VARIABLES = [
@@ -25,7 +34,12 @@ class CflibDroneController(DroneController, ABC):
     """Connection and readings shared by the cflib controllers.
 
     Flight commands block until the move is done (Drone runs them in a thread).
+    Each controller names the firmware values lazy_init() sets by default and the deck
+    parameters _check_deck() requires.
     """
+
+    DEFAULT_FIRMWARE_VALUES: ClassVar[Mapping[str, float]] = {}
+    REQUIRED_DECK_PARAMETERS: ClassVar[tuple[str, ...]] = ()
 
     def __init__(self, info: CflibDroneInfo):
         self._info = info
@@ -68,6 +82,90 @@ class CflibDroneController(DroneController, ABC):
 
     def is_connected(self) -> bool:
         return self._scf is not None and self._scf.is_link_open()
+
+    def lazy_init(self, values: Mapping[str, float] | None = None) -> None:
+        """Set firmware parameters on the connected drone.
+
+        Nothing calls this automatically: call it after every connect(), before prepare().
+        The given values replace the controller's DEFAULT_FIRMWARE_VALUES, they are not
+        merged. Parameters the firmware does not have are skipped with a warning.
+
+        Args:
+            values: Firmware values by full parameter name, such as "lighthouse.method";
+                DEFAULT_FIRMWARE_VALUES when omitted.
+
+        Returns:
+            None.
+
+        Raises:
+            ConnectionError: If the drone is disconnected.
+            AttributeError: If the firmware marks one of the parameters as read-only.
+        """
+        if values is None:
+            values = self.DEFAULT_FIRMWARE_VALUES
+        for key, value in values.items():
+            if not self._has_firmware_parameter(key):
+                logger.warning(
+                    "%s: dropped parameter = %s: no such firmware parameter", self._info.id, key
+                )
+                continue
+            self._cf.param.set_value(key, value)
+
+    def _has_firmware_parameter(self, name: str) -> bool:
+        """Look a parameter up in the table the drone sent while connecting.
+
+        Args:
+            name: Full parameter name, such as "lighthouse.method".
+
+        Returns:
+            True if the firmware has the parameter.
+
+        Raises:
+            ConnectionError: If the drone is disconnected.
+        """
+        group, _, parameter = name.partition(".")
+        return self._cf.param.toc.get_element(group, parameter) is not None
+
+    def _check_deck(self) -> None:
+        """Read from the firmware whether it detected every required deck at boot.
+
+        Args:
+            None.
+
+        Returns:
+            None.
+
+        Raises:
+            NoRequiredDeckException: If any deck in REQUIRED_DECK_PARAMETERS was not detected.
+            KeyError: If the firmware does not know one of the deck parameters.
+        """
+        missing_decks = [
+            deck_parameter
+            for deck_parameter in self.REQUIRED_DECK_PARAMETERS
+            if int(self._cf.param.get_value(deck_parameter)) == 0
+        ]
+        if missing_decks:
+            raise NoRequiredDeckException(self._info.deck_type, missing_decks)
+
+    def _check_battery(self, min_battery_v: float) -> None:
+        """Compare the latest battery voltage with a minimum.
+
+        Args:
+            min_battery_v: The lowest voltage a flight may start with.
+
+        Returns:
+            None.
+
+        Raises:
+            BatteryLevelError: If the voltage is below the minimum.
+            RuntimeError: If telemetry is unavailable.
+        """
+        battery_v = self.get_readings().battery_v
+        if battery_v < min_battery_v:
+            raise BatteryLevelError(
+                f"{self._info.id}: battery level too low = {battery_v:.3f} V, "
+                f"should be at least = {min_battery_v:.3f} V"
+            )
 
     def prepare(self) -> bool:
         """Arms the drone: the Crazyflie 2.1 Brushless does not spin its motors otherwise."""

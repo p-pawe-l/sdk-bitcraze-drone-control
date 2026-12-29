@@ -1,32 +1,27 @@
-import logging
 import math
 import threading
 from collections.abc import Mapping
+from typing import ClassVar
 
 from cflib.crazyflie.high_level_commander import HighLevelCommander
 
 from sdk_bitcraze_drone_control.cflib_backend.CflibDroneController import CflibDroneController
 from sdk_bitcraze_drone_control.cflib_backend.CflibDroneInfo import CflibDroneInfo
 from sdk_bitcraze_drone_control.cflib_backend.configs.LighthouseConfig import LighthouseConfig
-from sdk_bitcraze_drone_control.cflib_backend.DeckType import DeckType
-from sdk_bitcraze_drone_control.cflib_backend.exceptions.BatteryLevelError import BatteryLevelError
-from sdk_bitcraze_drone_control.cflib_backend.exceptions.NoRequiredDeckException import (
-    NoRequiredDeckException,
-)
 from sdk_bitcraze_drone_control.cflib_backend.FlightCommandWait import FlightCommandWait
 from sdk_bitcraze_drone_control.data_model.Position import Position
 
-logger = logging.getLogger(__name__)
-
 LIGHTHOUSE_DECK_PARAMETER = "deck.bcLighthouse4"
 LIGHTHOUSE_CROSSING_BEAMS_METHOD: int = 0
-DEFAULT_FIRMWARE_VALUES: Mapping[str, float] = {
-    "lighthouse.method": LIGHTHOUSE_CROSSING_BEAMS_METHOD
-}
 
 
 class CflibLighthouseDroneController(CflibDroneController):
     """Fly to absolute positions in the Lighthouse coordinate frame."""
+
+    DEFAULT_FIRMWARE_VALUES: ClassVar[Mapping[str, float]] = {
+        "lighthouse.method": LIGHTHOUSE_CROSSING_BEAMS_METHOD
+    }
+    REQUIRED_DECK_PARAMETERS: ClassVar[tuple[str, ...]] = (LIGHTHOUSE_DECK_PARAMETER,)
 
     def __init__(self, info: CflibDroneInfo, config: LighthouseConfig | None = None) -> None:
         """Create a disconnected Lighthouse controller.
@@ -76,46 +71,6 @@ class CflibLighthouseDroneController(CflibDroneController):
         """
         self._config = config
 
-    def lazy_init(self, values: Mapping[str, float] = DEFAULT_FIRMWARE_VALUES) -> None:
-        """Set firmware parameters on the connected drone.
-
-        Nothing calls this automatically: call it after every connect(), before prepare().
-        The given values replace the defaults, they are not merged. Parameters the
-        firmware does not have are skipped with a warning.
-
-        Args:
-            values: Firmware values by full parameter name, such as "lighthouse.method".
-
-        Returns:
-            None.
-
-        Raises:
-            ConnectionError: If the drone is disconnected.
-            AttributeError: If the firmware marks one of the parameters as read-only.
-        """
-        for key, value in values.items():
-            if not self._has_firmware_parameter(key):
-                logger.warning(
-                    "%s: dropped parameter = %s: no such firmware parameter", self._info.id, key
-                )
-                continue
-            self._cf.param.set_value(key, value)
-
-    def _has_firmware_parameter(self, name: str) -> bool:
-        """Look a parameter up in the table the drone sent while connecting.
-
-        Args:
-            name: Full parameter name, such as "lighthouse.method".
-
-        Returns:
-            True if the firmware has the parameter.
-
-        Raises:
-            ConnectionError: If the drone is disconnected.
-        """
-        group, _, parameter = name.partition(".")
-        return self._cf.param.toc.get_element(group, parameter) is not None
-
     def prepare(self) -> bool:
         """Arm the motors if the Lighthouse deck is mounted and the battery is charged.
 
@@ -126,51 +81,15 @@ class CflibLighthouseDroneController(CflibDroneController):
             True when arming was requested, False if the drone is disconnected.
 
         Raises:
-            NoLighthouseDeckException: If the firmware has not detected the deck.
+            NoRequiredDeckException: If the firmware has not detected the deck.
             BatteryLevelError: If the battery is below the config's min_battery_v.
             RuntimeError: If telemetry is unavailable.
         """
         if not self.is_connected():
             return False
         self._check_deck()
-        self._check_battery()
+        self._check_battery(self._config.min_battery_v)
         return super().prepare()
-
-    def _check_deck(self) -> None:
-        """Read from the firmware whether it detected the Lighthouse deck at boot.
-
-        Args:
-            None.
-
-        Returns:
-            None.
-
-        Raises:
-            NoLighthouseDeckException: If the deck was not detected.
-            KeyError: If the firmware does not know the Lighthouse deck.
-        """
-        if int(self._cf.param.get_value(LIGHTHOUSE_DECK_PARAMETER)) == 0:
-            raise NoRequiredDeckException(DeckType.LIGHTHOUSE, [LIGHTHOUSE_DECK_PARAMETER])
-
-    def _check_battery(self) -> None:
-        """Compare the latest battery voltage with the configured minimum.
-
-        Args:
-            None.
-
-        Returns:
-            None.
-
-        Raises:
-            BatteryLevelError: If the voltage is below the minimum.
-            RuntimeError: If telemetry is unavailable.
-        """
-        battery_v = self.get_readings().battery_v
-        if battery_v < self._config.min_battery_v:
-            raise BatteryLevelError(
-                f"{self._info.id}: battery level too low = {battery_v:.3f} V, "
-                f"should be at least = {self._config.min_battery_v:.3f} V"
-            )
 
     def disconnect(self) -> None:
         """Clear the flight target before closing the radio link.
