@@ -2,7 +2,6 @@
 
 Runs on simulated hardware: uv run python examples/demo_path_planner.py
 """
-from unittest import async_case
 
 from telemetry import show_until_done
 
@@ -25,7 +24,9 @@ factory = MockDroneFactory()
 factory.add_drone("cf1", start=Position(RADIUS_M, 0.0, 0.0))
 factory.add_drone("cf2", start=Position(RADIUS_M + SPACING_M, 0.0, 0.0))
 
-circle = PathPlanner.circle(Position(0.0, 0.0, HEIGHT_M), radius=RADIUS_M, points=CIRCLE_POINTS, looped=True)
+circle = PathPlanner.circle(
+    Position(0.0, 0.0, HEIGHT_M), radius=RADIUS_M, points=CIRCLE_POINTS, looped=True
+)
 
 with SwarmSDK(factory, ConsoleLogger()) as sdk:
     swarm = sdk.connect_swarm(sdk.scan())

@@ -73,7 +73,9 @@ class PathPlanner:
         return waypoints
 
     @staticmethod
-    def circle(center: Position, radius: float, points: int, looped: bool = False) -> list[Position]:
+    def circle(
+        center: Position, radius: float, points: int, looped: bool = False
+    ) -> list[Position]:
         """Place evenly spaced waypoints on a horizontal circle.
 
         Args:
