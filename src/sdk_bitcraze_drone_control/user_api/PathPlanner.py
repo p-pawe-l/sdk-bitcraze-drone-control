@@ -3,6 +3,8 @@ from itertools import pairwise
 
 from sdk_bitcraze_drone_control.data_model.Position import Position
 
+MIN_CIRCLE_POINTS = 3
+
 
 class PathPlanner:
     """Generates waypoint lists for Drone.follow() and Swarm.follow().
@@ -68,7 +70,34 @@ class PathPlanner:
         return waypoints
 
     @staticmethod
-    def circle(center: Position, radius: float, points: int) -> list[Position]: ...
+    def circle(center: Position, radius: float, points: int) -> list[Position]:
+        """Place evenly spaced waypoints on a horizontal circle.
+
+        Args:
+            center: Middle of the circle in meters; its z is the flight altitude.
+            radius: Radius in meters.
+            points: Number of waypoints, at least 3.
+
+        Returns:
+            The waypoints counterclockwise seen from above, starting at the +x side of the
+            center. The first one is not repeated; append it again to fly a full loop.
+
+        Raises:
+            ValueError: If radius is not finite and positive, or points is below 3.
+        """
+        if not math.isfinite(radius) or radius <= 0:
+            raise ValueError("Radius must be finite and positive")
+        if points < MIN_CIRCLE_POINTS:
+            raise ValueError(f"A circle requires at least {MIN_CIRCLE_POINTS} points")
+        angles_rad = [math.tau * index / points for index in range(points)]
+        return [
+            Position(
+                center.x + radius * math.cos(angle_rad),
+                center.y + radius * math.sin(angle_rad),
+                center.z,
+            )
+            for angle_rad in angles_rad
+        ]
 
     @staticmethod
     def shift(path: list[Position], dx: float, dy: float) -> list[Position]: ...

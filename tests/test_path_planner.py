@@ -76,3 +76,22 @@ def test_interpolate_path_passes_through_every_point_once():
 def test_interpolate_path_needs_two_points(path):
     with pytest.raises(ValueError, match="at least 2"):
         PathPlanner.interpolate_path(path, max_dist=0.5)
+
+
+def test_circle_runs_counterclockwise_from_the_x_axis():
+    path = PathPlanner.circle(Position(1.0, 2.0, 0.5), radius=0.5, points=4)
+
+    expected = [(1.5, 2.0, 0.5), (1.0, 2.5, 0.5), (0.5, 2.0, 0.5), (1.0, 1.5, 0.5)]
+    assert [coords(p) for p in path] == [pytest.approx(point) for point in expected]
+
+
+@pytest.mark.parametrize("radius", [0.0, -1.0, math.nan, math.inf])
+def test_circle_rejects_an_invalid_radius(radius):
+    with pytest.raises(ValueError, match="Radius"):
+        PathPlanner.circle(START, radius, points=8)
+
+
+def test_circle_needs_three_points():
+    assert len(PathPlanner.circle(START, radius=1.0, points=3)) == 3
+    with pytest.raises(ValueError, match="at least 3"):
+        PathPlanner.circle(START, radius=1.0, points=2)
