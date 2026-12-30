@@ -1,7 +1,8 @@
-"""Demo: two drones fly the same circle side by side, using paths from PathPlanner.
+"""Demo: two drones fly the same circle with 2-meter x-axis offset, using paths from PathPlanner.
 
 Runs on simulated hardware: uv run python examples/demo_path_planner.py
 """
+from unittest import async_case
 
 from telemetry import show_until_done
 
@@ -24,8 +25,7 @@ factory = MockDroneFactory()
 factory.add_drone("cf1", start=Position(RADIUS_M, 0.0, 0.0))
 factory.add_drone("cf2", start=Position(RADIUS_M + SPACING_M, 0.0, 0.0))
 
-circle = PathPlanner.circle(Position(0.0, 0.0, HEIGHT_M), radius=RADIUS_M, points=CIRCLE_POINTS)
-loop = [*circle[1:], circle[0]]
+circle = PathPlanner.circle(Position(0.0, 0.0, HEIGHT_M), radius=RADIUS_M, points=CIRCLE_POINTS, looped=True)
 
 with SwarmSDK(factory, ConsoleLogger()) as sdk:
     swarm = sdk.connect_swarm(sdk.scan())
@@ -36,6 +36,6 @@ with SwarmSDK(factory, ConsoleLogger()) as sdk:
     swarm.takeoff(height=HEIGHT_M)
     show_until_done(*swarm.drones())
 
-    swarm.follow({"cf1": loop, "cf2": PathPlanner.shift(loop, dx=SPACING_M, dy=0.0)})
+    swarm.follow({"cf1": circle, "cf2": PathPlanner.shift(circle, dx=SPACING_M, dy=0.0)})
     swarm.land()
     show_until_done(*swarm.drones())

@@ -70,7 +70,7 @@ class PathPlanner:
         return waypoints
 
     @staticmethod
-    def circle(center: Position, radius: float, points: int) -> list[Position]:
+    def circle(center: Position, radius: float, points: int, looped: bool = False) -> list[Position]:
         """Place evenly spaced waypoints on a horizontal circle.
 
         Args:
@@ -90,7 +90,7 @@ class PathPlanner:
         if points < MIN_CIRCLE_POINTS:
             raise ValueError(f"A circle requires at least {MIN_CIRCLE_POINTS} points")
         angles_rad = [math.tau * index / points for index in range(points)]
-        return [
+        circle = [
             Position(
                 center.x + radius * math.cos(angle_rad),
                 center.y + radius * math.sin(angle_rad),
@@ -98,6 +98,9 @@ class PathPlanner:
             )
             for angle_rad in angles_rad
         ]
+        if looped:
+            return [*circle[1:], circle[0]]
+        return circle
 
     @staticmethod
     def shift(path: list[Position], dx: float, dy: float) -> list[Position]:
