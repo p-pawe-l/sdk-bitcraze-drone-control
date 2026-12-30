@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [dev, "feat/**"]
+    branches: [main]
   pull_request:
     branches: [dev, main]
 
@@ -31,7 +31,6 @@ jobs:
 
   lint-format:
     name: Lint, format and type check
-    needs: build
     runs-on: ubuntu-24.04
     container: ghcr.io/astral-sh/uv:0.13.7-python3.14-trixie-slim
     steps:
@@ -48,7 +47,6 @@ jobs:
 
   test:
     name: Test
-    needs: lint-format
     runs-on: ubuntu-24.04
     container: python:3.14-slim-trixie
     steps:
