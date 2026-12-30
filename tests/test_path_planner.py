@@ -95,3 +95,12 @@ def test_circle_needs_three_points():
     assert len(PathPlanner.circle(START, radius=1.0, points=3)) == 3
     with pytest.raises(ValueError, match="at least 3"):
         PathPlanner.circle(START, radius=1.0, points=2)
+
+
+def test_shift_returns_a_moved_copy():
+    path = [START, Position(1.0, 1.0, 0.8)]
+
+    shifted = PathPlanner.shift(path, dx=1.0, dy=-2.0)
+
+    assert shifted == [Position(1.0, -2.0, 0.5), Position(2.0, -1.0, 0.8)]
+    assert path == [START, Position(1.0, 1.0, 0.8)]

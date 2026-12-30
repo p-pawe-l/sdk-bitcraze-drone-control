@@ -100,4 +100,18 @@ class PathPlanner:
         ]
 
     @staticmethod
-    def shift(path: list[Position], dx: float, dy: float) -> list[Position]: ...
+    def shift(path: list[Position], dx: float, dy: float) -> list[Position]:
+        """Move a path sideways, for example to give each drone of a formation its own copy.
+
+        Args:
+            path: Waypoints to copy, in meters.
+            dx: Offset along the x axis in meters.
+            dy: Offset along the y axis in meters.
+
+        Returns:
+            New waypoints at the same altitudes; the original path is unchanged.
+
+        Raises:
+            None.
+        """
+        return [Position(waypoint.x + dx, waypoint.y + dy, waypoint.z) for waypoint in path]
