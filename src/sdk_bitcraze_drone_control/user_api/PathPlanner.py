@@ -16,10 +16,13 @@ class PathPlanner:
     def interpolate(start: Position, end: Position, max_dist: float) -> list[Position]:
         """Split a straight line into evenly spaced waypoints.
 
+        When max_dist is bigger than the length of the line itself, returns one waypoint
+        which is the end of the line.
+
         Args:
             start: Where the line begins, in meters.
             end: Where the line ends, in meters.
-            max_dist: Longest allowed distance between neighboring waypoints in meters.
+            max_dist: Longest allowed distance between evenly spaced waypoints in meters.
 
         Returns:
             The waypoints after `start`, up to and including `end`. `start` is left out
@@ -104,7 +107,7 @@ class PathPlanner:
 
     @staticmethod
     def shift(path: list[Position], dx: float, dy: float) -> list[Position]:
-        """Move a path sideways, for example to give each drone of a formation its own copy.
+        """Apply an offset to a Path along the x and y axes, for example to give each drone of a formation its own copy.
 
         Args:
             path: Waypoints to copy, in meters.

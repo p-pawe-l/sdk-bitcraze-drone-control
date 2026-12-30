@@ -1,4 +1,4 @@
-"""Demo: two drones fly the same circle with 2-meter x-axis offset, using paths from PathPlanner.
+"""Demo: two drones fly the same circle with a 2-meter x-axis offset, using paths from PathPlanner.
 
 Runs on simulated hardware: uv run python examples/demo_path_planner.py
 """
