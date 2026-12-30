@@ -1,13 +1,14 @@
-"""PathPlanner tests: pure geometry."""
+"""PathPlanner tests: pure geometry, plus one swarm flight on the mock backend."""
 
 import math
 from itertools import pairwise
 
 import pytest
 
-from sdk_bitcraze_drone_control import PathPlanner, Position
+from sdk_bitcraze_drone_control import MockDroneFactory, PathPlanner, Position, SwarmSDK
 
 START = Position(0.0, 0.0, 0.5)
+NO_DELAY = (0.0, 0.0)
 
 
 def coords(position: Position) -> tuple[float, float, float]:
@@ -104,3 +105,23 @@ def test_shift_returns_a_moved_copy():
 
     assert shifted == [Position(1.0, -2.0, 0.5), Position(2.0, -1.0, 0.8)]
     assert path == [START, Position(1.0, 1.0, 0.8)]
+
+
+def test_swarm_follows_planned_paths_in_formation():
+    factory = MockDroneFactory(
+        speed=20.0, connection_delay_range=NO_DELAY, disconnect_delay_range=NO_DELAY
+    )
+    factory.add_drone("cf1", Position(0.0, 0.0, 0.0))
+    factory.add_drone("cf2", Position(2.0, 0.0, 0.0))
+    path = PathPlanner.interpolate(START, Position(1.0, 1.0, 0.5), max_dist=0.5)
+
+    with SwarmSDK(factory) as sdk:
+        swarm = sdk.connect_swarm(sdk.scan())
+        swarm.prepare()
+        swarm.takeoff(0.5)
+        swarm.follow({"cf1": path, "cf2": PathPlanner.shift(path, dx=2.0, dy=0.0)})
+        swarm.land()
+        swarm.wait()
+        landed = {drone_id: s.readings.position for drone_id, s in swarm.states().items()}
+
+    assert landed == {"cf1": Position(1.0, 1.0, 0.0), "cf2": Position(3.0, 1.0, 0.0)}
