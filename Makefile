@@ -1,4 +1,8 @@
-.PHONY: format format-check lint lint-check
+.PHONY: install-hooks format format-check lint lint-check
+
+install-hooks:
+	uv sync --locked
+	uv run pre-commit install
 
 format:
 	uv run black .
@@ -9,5 +13,5 @@ format-check:
 lint:
 	uv run ruff check --fix .
 
-lint-check:  
+lint-check:
 	uv run ruff check .

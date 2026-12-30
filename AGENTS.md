@@ -89,6 +89,9 @@ uv run mypy
 uv run pytest
 ```
 
+Run `make install-hooks` once per clone. Git then runs all four checks before every commit and
+rejects the commit if any of them fails. Fix the cause instead of using `--no-verify`.
+
 Black and Ruff use a 100-character line length. Follow `pyproject.toml` for tool settings.
 
 ## Improving and committing changes

@@ -1,14 +1,35 @@
+# Same checks as CI, run on the whole project before every commit.
+# Install once per clone with `make install-hooks`.
+default_install_hook_types: [pre-commit, pre-merge-commit]
+default_stages: [pre-commit, pre-merge-commit]
+
 repos:
   - repo: local
     hooks:
       - id: black
         name: Formatting (black)
-        entry: uv run black --check --diff
+        entry: uv run --locked black --check --diff .
         language: system
-        types: [python]
+        pass_filenames: false
+        always_run: true
 
       - id: ruff
         name: Linting (ruff)
-        entry: uv run ruff check
+        entry: uv run --locked ruff check .
         language: system
-        types: [python]
+        pass_filenames: false
+        always_run: true
+
+      - id: mypy
+        name: Type checking (mypy)
+        entry: uv run --locked mypy
+        language: system
+        pass_filenames: false
+        always_run: true
+
+      - id: pytest
+        name: Tests (pytest)
+        entry: uv run --locked pytest -q
+        language: system
+        pass_filenames: false
+        always_run: true
