@@ -56,5 +56,4 @@ jobs:
       - name: Install dependencies from lockfile
         run: uv sync --locked
       - name: Run tests
-        # Exit code 5 = no tests collected; allowed until the first tests are added.
-        run: uv run pytest || [ $? -eq 5 ]
+        run: uv run pytest
