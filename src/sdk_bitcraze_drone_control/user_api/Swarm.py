@@ -11,6 +11,9 @@ class Swarm:
 
     Commands are sent to every drone without waiting, so the drones carry them
     out at the same time; call wait() to block until all of them are done.
+
+    The group is fixed: a drone released with SwarmSDK.disconnect() stays in it.
+    Create a new Swarm from the remaining drones before sending further commands.
     """
 
     def __init__(self, drones: list[Drone]):
