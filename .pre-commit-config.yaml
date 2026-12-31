@@ -33,3 +33,10 @@ repos:
         language: system
         pass_filenames: false
         always_run: true
+
+      - id: uv-lock
+        name: Lockfile up to date (uv)
+        entry: uv lock --check
+        language: system
+        pass_filenames: false
+        always_run: true
