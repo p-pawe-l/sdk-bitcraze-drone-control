@@ -49,6 +49,9 @@ Start with a one-sentence description, then include these sections in order:
 Write `None.` in any section that does not apply. Keep types in the signature. Use inline
 comments to explain non-obvious decisions and constraints.
 
+In tests, leave out sections that do not apply instead of writing `None.`. A test without
+arguments needs only the one-sentence description.
+
 ```python
 def validate_altitude(altitude_m: float) -> None:
     """Check that the requested altitude is above the takeoff point.
