@@ -40,6 +40,29 @@ class SwarmSDK:
             raise ValueError("A swarm requires at least 2 drones")
         return Swarm([self.connect(info, timeout) for info in infos])
 
+    def disconnect(self, drone: Drone) -> None:
+        """Land the drone if needed, disconnect it and allow connecting it again.
+
+        A Swarm containing the drone is not updated; create a new one without it.
+
+        Args:
+            drone: A drone connected with this SDK.
+
+        Returns:
+            None.
+
+        Raises:
+            ValueError: If the drone is not connected with this SDK.
+            Exception: Any error from the drone's last command, landing or disconnecting.
+                The drone is released anyway.
+        """
+        if drone not in self._drones:
+            raise ValueError(f"Drone {drone.id!r} is not connected")
+        try:
+            drone.disconnect()
+        finally:
+            self._drones.remove(drone)
+
     def close(self) -> None:
         """Disconnects every drone (landing it first if needed) and closes the logger."""
         errors: list[Exception] = []
