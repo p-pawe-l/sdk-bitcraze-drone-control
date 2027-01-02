@@ -184,3 +184,20 @@ def test_error_in_the_with_block_still_lands_the_drones() -> None:
         assert drone.state().flight is FlightState.LANDED
         assert not drone.state().connected
         assert logged_events(logger, drone.id)[-3:] == ["land", "done", "disconnected"]
+
+
+def test_disconnect_by_id_disconnects_drone_that_is_present() -> None:
+    logger = Mock()
+    with SwarmSDK(create_factory_with_two_drones(), logger) as sdk:
+        _ = connect_flying_drones(sdk)
+        sdk.disconnect_by_id("d1")
+        assert logged_events(logger, "d1")[-1] == "disconnected"
+        assert sdk._drones[0].id == "d2" and len(sdk._drones) == 1
+
+
+def test_disconnect_by_id_disconnects_drone_that_is_not_present() -> None:
+    logger = Mock()
+    with SwarmSDK(create_factory_with_two_drones(), logger) as sdk:
+        _ = connect_flying_drones(sdk)
+        with pytest.raises(ValueError, match="Drone 'd3' is not connected"):
+            sdk.disconnect_by_id("d3")

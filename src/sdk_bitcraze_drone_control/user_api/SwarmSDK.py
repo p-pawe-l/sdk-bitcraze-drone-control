@@ -63,6 +63,13 @@ class SwarmSDK:
         finally:
             self._drones.remove(drone)
 
+    def disconnect_by_id(self, drone_id: str) -> None:
+        for drone in self._drones:
+            if drone.id == drone_id:
+                self.disconnect(drone)
+                return
+        raise ValueError(f"Drone {drone_id!r} is not connected")
+
     def close(self) -> None:
         """Disconnects every drone (landing it first if needed) and closes the logger."""
         errors: list[Exception] = []
